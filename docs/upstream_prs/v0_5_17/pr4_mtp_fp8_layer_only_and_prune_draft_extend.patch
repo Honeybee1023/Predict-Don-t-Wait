@@ -1,0 +1,879 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #4: Online Block-128 FP8 Quantization for EAGLE-3 / MTP Draft Models
+#        (`--speculative-draft-fp8-mode`, incl. `layer_only` Pareto Winner)
+#        & Prune Draft-Extend `lm_head` in Single-Layer EAGLE
+# Motivation:
+#   1. In FP8 target models with EAGLE-3 / MTP speculative decoding (e.g.,
+#      Qwen3.8-27B FP8 Block-128 TP=4, num_speculative_tokens=3), checkpoints
+#      commonly ship the 1-layer MTP draft module and shared lm_head in BF16.
+#      Each speculative step runs 3 sequential draft forwards + 1 draft_extend
+#      (up to 4 MTP calls/step), streaming full BF16 draft weights from HBM3e.
+#      Online Block-128 FP8 quantization (`--speculative-draft-fp8-mode`) cuts
+#      draft weight traffic 2x with zero offline checkpoint conversion and 100%
+#      lossless target verification. On H200 TP=4, `layer_only` (quantizing fc
+#      and draft transformer linears while keeping draft lm_head in BF16) is
+#      the Pareto winner: -0.104 ms/step vs off, ties `all` E2E, saves ~318 MB
+#      VRAM/rank vs detaching an FP8 lm_head copy, and introduces 0 quality or
+#      acceptance loss. `lm_head`, `selective`, and `all` modes are also
+#      supported with strict pointer isolation (target_model.lm_head is never
+#      mutated in place).
+#   2. Single-layer EAGLE (`EagleDraftWorker._draft_extend_for_decode` &
+#      `EAGLEDraftExtendCudaGraphRunner`) currently runs `lm_head` and full-
+#      vocab TP AllGather over all `bs * num_draft_tokens` rows during
+#      DRAFT_EXTEND_V2, then slices `next_token_logits[select_index]` (1 row
+#      per request), discarding (num_draft_tokens - 1) / num_draft_tokens (75%
+#      at num_draft_tokens=4) of `lm_head` GEMM and AllGather work. Upstream
+#      `LogitsProcessor` (logits_processor.py:276,504) and
+#      `MultiLayerEagleDraftExtendCudaGraphRunner` already support
+#      `EagleDraftExtendInput.select_index` / `prune_draft_extend_logits`.
+# Fixes:
+#   1. server_args.py: add `--speculative-draft-fp8-mode`
+#      (`{none,layer_only,lm_head,selective,all}`, default `none`) in `NS("spec")`.
+#   2. NEW speculative/mtp_draft_fp8.py: self-contained, CUDA-Graph-safe,
+#      zero-monkey-patch Block-128 FP8 draft quantizer (`MTPDraftFP8Config`,
+#      `FP8Block128DraftLinear`, `apply_mtp_draft_fp8_config`).
+#   3. speculative/eagle_worker_v2.py: apply `MTPDraftFP8Config` in
+#      `EagleDraftWorker.init_lm_head()` (after `set_embed_and_head` and before
+#      CUDA graph capture, with hard `draft_model is not target_model` guard),
+#      and wire `select_index` pruning in `_draft_extend_for_decode()` when
+#      not using DP gathered buffers.
+#   4. speculative/eagle_draft_extend_cuda_graph_runner.py: mirror
+#      `MultiLayerEagleDraftExtendCudaGraphRunner`'s `prune_draft_extend_logits`
+#      (`not self.require_gathered_buffer`), add `buffers.select_index`, size
+#      `next_token_logits_buffer` to `max_bs` rows when pruning, keep
+#      `CaptureHiddenMode.FULL` (matching `prepare_for_draft_extend`) so
+#      `hidden_states` stays `[num_tokens, H]`, and copy `select_index` on
+#      replay.
+# Apply to sgl-project/sglang repo: git apply pr4_mtp_fp8_layer_only_and_prune_draft_extend.patch
+# Apply to installed site-packages/: patch -p2 < pr4_mtp_fp8_layer_only_and_prune_draft_extend.patch
+--- a/python/sglang/srt/server_args.py
++++ b/python/sglang/srt/server_args.py
+@@ -2165,6 +2165,20 @@
+         ),
+         NS("spec"),
+     ] = None
++    speculative_draft_fp8_mode: A[
++        str,
++        Arg(
++            help=(
++                "Online Block-128 FP8 quantization mode for EAGLE-3 / MTP draft "
++                "model linears on SM90+ GPUs. 'layer_only' quantizes draft fc and "
++                "decoder linears while keeping draft lm_head in BF16 (zero extra "
++                "lm_head VRAM); 'lm_head', 'selective', and 'all' quantize a "
++                "detached draft-side lm_head without mutating target lm_head."
++            ),
++            choices=["none", "layer_only", "lm_head", "selective", "all"],
++        ),
++        NS("spec"),
++    ] = "none"
+     speculative_skip_dp_mlp_sync: A[
+         bool,
+         "Skip the extra MLP sync that the scheduler performs before merging a new batch when speculative decoding + DP attention are both enabled.",
+--- /dev/null
++++ b/python/sglang/srt/speculative/mtp_draft_fp8.py
+@@ -0,0 +1,583 @@
++# Copyright 2026 SGLang Team
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++# ==============================================================================
++"""Online Block-128 FP8 quantization for EAGLE-3 / MTP draft models on SM90+ GPUs.
++
++Provides a declarative, zero-monkey-patch API (`MTPDraftFP8Config` +
++`apply_mtp_draft_fp8_config`) applied strictly to the draft model after
++`set_embed_and_head()` and before CUDA-graph capture. Target model weights and
++shared `target_model.lm_head` are never mutated in place.
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import logging
++from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
++
++import torch
++import torch.nn as nn
++import torch.nn.functional as F
++
++logger = logging.getLogger(__name__)
++
++BLOCK_SIZE: int = 128
++FP8_E4M3_MAX: float = 448.0
++FP8_E4M3_MIN: float = -448.0
++
++_MTP_SKIP_ATTRS = frozenset(
++    {
++        "embed_tokens",
++        "lm_head",
++        "norm",
++        "input_layernorm",
++        "post_attention_layernorm",
++        "pre_fc_norm_embedding",
++        "pre_fc_norm_hidden",
++        "conv1d",
++        "in_proj_a",
++        "in_proj_b",
++        "in_proj_ba",
++    }
++)
++
++_MTP_LAYER_LINEAR_ATTRS = frozenset(
++    {
++        "qkv_proj",
++        "q_proj",
++        "k_proj",
++        "v_proj",
++        "o_proj",
++        "gate_up_proj",
++        "gate_proj",
++        "up_proj",
++        "down_proj",
++    }
++)
++
++_SGLANG_TUPLE_LINEAR_CLASSES = frozenset(
++    {
++        "QKVParallelLinear",
++        "MergedColumnParallelLinear",
++        "ColumnParallelLinear",
++        "RowParallelLinear",
++        "ReplicatedLinear",
++    }
++)
++
++_LM_HEAD_PRESERVED_ATTRS: Tuple[str, ...] = (
++    "tp_rank",
++    "tp_size",
++    "vocab_start_index",
++    "vocab_end_index",
++    "org_vocab_size",
++    "num_embeddings",
++    "num_embeddings_per_partition",
++    "num_embeddings_padded",
++    "embedding_dim",
++    "padding_size",
++    "shard_indices",
++)
++
++_CLI_MODE_TO_CANONICAL: Dict[str, str] = {
++    "none": "off",
++    "off": "off",
++    "layer_only": "layer_only",
++    "lm_head": "lm_head_only",
++    "lm_head_only": "lm_head_only",
++    "selective": "large_projections",
++    "large_projections": "large_projections",
++    "all": "all",
++}
++
++VALID_DRAFT_FP8_MODES: Tuple[str, ...] = (
++    "off",
++    "layer_only",
++    "lm_head_only",
++    "large_projections",
++    "all",
++)
++
++_CACHED_SGLANG_ACT_QUANT: Optional[Callable[..., Any]] = None
++_CACHED_SGL_KERNEL_ACT_QUANT: Optional[Callable[..., Any]] = None
++_CACHED_DEEPGEMM_FN: Optional[Callable[..., Any]] = None
++_BACKENDS_RESOLVED: bool = False
++
++
++def _align_up(val: int, align: int) -> int:
++    return ((val + align - 1) // align) * align
++
++
++def is_block128_compatible(shape: Tuple[int, ...], block_size: int = BLOCK_SIZE) -> bool:
++    return (
++        len(shape) == 2
++        and int(shape[0]) > 0
++        and int(shape[1]) > 0
++        and (int(shape[0]) % block_size == 0)
++        and (int(shape[1]) % block_size == 0)
++    )
++
++
++def _resolve_gpu_backends() -> None:
++    """Resolve activation quantizer and DeepGEMM once (never lazily during capture)."""
++    global _CACHED_SGLANG_ACT_QUANT, _CACHED_SGL_KERNEL_ACT_QUANT
++    global _CACHED_DEEPGEMM_FN, _BACKENDS_RESOLVED
++    if _BACKENDS_RESOLVED:
++        return
++    _BACKENDS_RESOLVED = True
++
++    try:
++        from sglang.srt.layers.quantization.fp8_utils import (
++            sglang_per_token_group_quant_fp8,
++        )
++
++        _CACHED_SGLANG_ACT_QUANT = sglang_per_token_group_quant_fp8
++    except Exception:
++        _CACHED_SGLANG_ACT_QUANT = None
++
++    try:
++        from sgl_kernel import sgl_per_token_group_quant_fp8
++
++        _CACHED_SGL_KERNEL_ACT_QUANT = sgl_per_token_group_quant_fp8
++    except Exception:
++        _CACHED_SGL_KERNEL_ACT_QUANT = None
++
++    try:
++        import deep_gemm
++
++        if hasattr(deep_gemm, "fp8_gemm_nt"):
++            _CACHED_DEEPGEMM_FN = deep_gemm.fp8_gemm_nt
++        elif hasattr(deep_gemm, "gemm_fp8_fp8_bf16_nt"):
++            _CACHED_DEEPGEMM_FN = deep_gemm.gemm_fp8_fp8_bf16_nt
++    except Exception:
++        _CACHED_DEEPGEMM_FN = None
++
++
++def _default_tp_size() -> int:
++    try:
++        from sglang.srt.distributed import get_tensor_model_parallel_world_size
++
++        return int(get_tensor_model_parallel_world_size())
++    except Exception:
++        return 1
++
++
++def _default_all_reduce() -> Optional[Callable[[torch.Tensor], torch.Tensor]]:
++    try:
++        from sglang.srt.distributed import tensor_model_parallel_all_reduce
++
++        return tensor_model_parallel_all_reduce
++    except Exception:
++        return None
++
++
++@torch.no_grad()
++def quantize_weight_block128_fp8(
++    w_bf16: torch.Tensor,
++    *,
++    block_size: int = BLOCK_SIZE,
++    eps: float = 1e-12,
++) -> Tuple[torch.Tensor, torch.Tensor]:
++    """Quantize a 2D `[N, K]` weight matrix to DeepGEMM Block-128 FP8 E4M3FN."""
++    if w_bf16.ndim != 2:
++        raise ValueError(f"Expected 2D weight tensor, got shape {tuple(w_bf16.shape)}")
++    n, k = int(w_bf16.shape[0]), int(w_bf16.shape[1])
++    if not is_block128_compatible((n, k), block_size):
++        raise ValueError(
++            f"Weight shape ({n}, {k}) is not divisible by block_size={block_size}"
++        )
++    w_f32 = w_bf16.detach().to(dtype=torch.float32)
++    if not bool(torch.isfinite(w_f32).all()):
++        w_f32 = torch.nan_to_num(w_f32, nan=0.0, posinf=0.0, neginf=0.0)
++    bn = n // block_size
++    bk = k // block_size
++    w_blk = w_f32.reshape(bn, block_size, bk, block_size)
++    amax = w_blk.abs().amax(dim=(1, 3)).clamp(min=float(eps))
++    w_scale = (amax / FP8_E4M3_MAX).to(dtype=torch.float32).contiguous()
++    q_blk = (w_blk / w_scale[:, None, :, None]).clamp(FP8_E4M3_MIN, FP8_E4M3_MAX)
++    w_fp8 = q_blk.to(dtype=torch.float8_e4m3fn).reshape(n, k).contiguous()
++    return w_fp8, w_scale
++
++
++def quantize_activations_group128_fp8(
++    x_2d: torch.Tensor,
++    *,
++    group_size: int = BLOCK_SIZE,
++    eps: float = 1e-10,
++    tma_align: bool = True,
++) -> Tuple[torch.Tensor, torch.Tensor]:
++    """Per-token group-128 dynamic FP8 activation quantization (TMA col-major scales)."""
++    m, k = int(x_2d.shape[0]), int(x_2d.shape[1])
++    if x_2d.is_cuda:
++        if _CACHED_SGLANG_ACT_QUANT is not None:
++            return _CACHED_SGLANG_ACT_QUANT(
++                x_2d,
++                group_size=group_size,
++                eps=eps,
++                column_major_scales=tma_align,
++                scale_tma_aligned=tma_align,
++            )
++        if _CACHED_SGL_KERNEL_ACT_QUANT is not None:
++            x_c = x_2d.contiguous()
++            q_fp8 = torch.empty((m, k), dtype=torch.float8_e4m3fn, device=x_c.device)
++            n_g = k // group_size
++            if tma_align:
++                m_pad = _align_up(m, 4)
++                s_buf = torch.empty((n_g, m_pad), dtype=torch.float32, device=x_c.device)
++                x_scale = s_buf.transpose(0, 1)[:m]
++            else:
++                x_scale = torch.empty((m, n_g), dtype=torch.float32, device=x_c.device)
++            try:
++                _CACHED_SGL_KERNEL_ACT_QUANT(
++                    x_c, q_fp8, x_scale, group_size, eps, FP8_E4M3_MIN, FP8_E4M3_MAX, False
++                )
++            except TypeError:
++                _CACHED_SGL_KERNEL_ACT_QUANT(
++                    x_c, q_fp8, x_scale, group_size, eps, FP8_E4M3_MIN, FP8_E4M3_MAX
++                )
++            return q_fp8, x_scale
++
++    n_g = k // group_size
++    x_f32 = x_2d.to(torch.float32).reshape(m, n_g, group_size)
++    amax = x_f32.abs().amax(dim=-1).clamp(min=float(eps))
++    s_row = (amax / FP8_E4M3_MAX).to(torch.float32)
++    q_fp8 = (
++        (x_f32 / s_row.unsqueeze(-1))
++        .clamp(FP8_E4M3_MIN, FP8_E4M3_MAX)
++        .to(torch.float8_e4m3fn)
++        .reshape(m, k)
++        .contiguous()
++    )
++    if tma_align:
++        m_pad = _align_up(m, 4)
++        s_col = torch.zeros((n_g, m_pad), dtype=torch.float32, device=x_2d.device)
++        s_col[:, :m] = s_row.transpose(0, 1)
++        x_scale = s_col.transpose(0, 1)[:m]
++    else:
++        x_scale = s_row.contiguous()
++    return q_fp8, x_scale
++
++
++class _DraftFP8QuantMethod:
++    """Minimal quant_method adapter matching `LogitsProcessor._compute_lm_head`."""
++
++    def apply(
++        self,
++        layer: "FP8Block128DraftLinear",
++        x: torch.Tensor,
++        bias: Optional[torch.Tensor] = None,
++    ) -> torch.Tensor:
++        return layer._matmul_2d_or_nd(x, bias_override=bias)
++
++
++class FP8Block128DraftLinear(nn.Module):
++    """CUDA-Graph-safe Block-128 FP8 linear wrapper for MTP draft modules."""
++
++    def __init__(
++        self,
++        w_fp8: torch.Tensor,
++        w_scale_inv: torch.Tensor,
++        *,
++        bias: Optional[torch.Tensor] = None,
++        return_tuple: bool = False,
++        skip_bias_add: bool = False,
++        reduce_results: bool = False,
++        tp_size: int = 1,
++        all_reduce_fn: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
++        block_size: int = BLOCK_SIZE,
++    ) -> None:
++        super().__init__()
++        _resolve_gpu_backends()
++        self.in_features = int(w_fp8.shape[1])
++        self.out_features = int(w_fp8.shape[0])
++        self.block_size = int(block_size)
++        self.return_tuple = bool(return_tuple)
++        self.skip_bias_add = bool(skip_bias_add)
++        self.reduce_results = bool(reduce_results) and int(tp_size) > 1
++        self._all_reduce_fn = all_reduce_fn if self.reduce_results else None
++        self.register_buffer("weight", w_fp8.contiguous())
++        self.register_buffer("weight_scale_inv", w_scale_inv.contiguous())
++        if bias is not None:
++            self.register_buffer("bias", bias.detach().clone().contiguous())
++        else:
++            self.register_buffer("bias", None)
++        self.quant_method = _DraftFP8QuantMethod()
++
++    @classmethod
++    def from_linear(
++        cls,
++        linear: nn.Module,
++        *,
++        return_tuple: Optional[bool] = None,
++        all_reduce_fn: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
++        tp_size: Optional[int] = None,
++        block_size: int = BLOCK_SIZE,
++    ) -> "FP8Block128DraftLinear":
++        w = linear.weight.detach()
++        w_fp8, w_scale = quantize_weight_block128_fp8(w, block_size=block_size)
++        cls_name = type(linear).__name__
++        if return_tuple is None:
++            return_tuple = cls_name in _SGLANG_TUPLE_LINEAR_CLASSES
++        skip_bias_add = bool(getattr(linear, "skip_bias_add", False))
++        reduce_results = bool(getattr(linear, "reduce_results", False))
++        eff_tp = int(tp_size) if tp_size is not None else _default_tp_size()
++        wrapped = cls(
++            w_fp8,
++            w_scale,
++            bias=getattr(linear, "bias", None),
++            return_tuple=return_tuple,
++            skip_bias_add=skip_bias_add,
++            reduce_results=reduce_results,
++            tp_size=eff_tp,
++            all_reduce_fn=all_reduce_fn,
++            block_size=block_size,
++        )
++        for attr in _LM_HEAD_PRESERVED_ATTRS:
++            if hasattr(linear, attr):
++                setattr(wrapped, attr, getattr(linear, attr))
++        return wrapped
++
++    def _matmul_2d_or_nd(
++        self,
++        x: torch.Tensor,
++        *,
++        bias_override: Optional[torch.Tensor] = None,
++    ) -> torch.Tensor:
++        orig_shape = x.shape[:-1]
++        x_2d = x.reshape(-1, self.in_features)
++        m = int(x_2d.shape[0])
++        if m == 0:
++            out_2d = torch.empty(
++                (0, self.out_features), dtype=x_2d.dtype, device=x_2d.device
++            )
++        elif x_2d.is_cuda and _CACHED_DEEPGEMM_FN is not None:
++            q_fp8, x_scale = quantize_activations_group128_fp8(
++                x_2d, group_size=self.block_size, tma_align=True
++            )
++            out_2d = torch.empty(
++                (m, self.out_features), dtype=torch.bfloat16, device=x_2d.device
++            )
++            _CACHED_DEEPGEMM_FN(
++                (q_fp8, x_scale), (self.weight, self.weight_scale_inv), out_2d
++            )
++            if out_2d.dtype != x_2d.dtype:
++                out_2d = out_2d.to(x_2d.dtype)
++        else:
++            # Reference dequant fallback (CPU unit tests or non-SM90 devices)
++            bn = self.out_features // self.block_size
++            bk = self.in_features // self.block_size
++            w_deq = (
++                self.weight.to(torch.float32).reshape(
++                    bn, self.block_size, bk, self.block_size
++                )
++                * self.weight_scale_inv[:, None, :, None]
++            ).reshape(self.out_features, self.in_features)
++            out_2d = F.linear(x_2d.to(torch.float32), w_deq).to(x_2d.dtype)
++
++        if self.reduce_results and self._all_reduce_fn is not None:
++            out_2d = self._all_reduce_fn(out_2d)
++
++        eff_bias = bias_override if bias_override is not None else self.bias
++        if eff_bias is not None and not self.skip_bias_add:
++            out_2d = out_2d + eff_bias
++        return out_2d.reshape(*orig_shape, self.out_features)
++
++    def forward(self, x: torch.Tensor):
++        out = self._matmul_2d_or_nd(x)
++        if self.return_tuple:
++            out_bias = self.bias if self.skip_bias_add else None
++            return out, out_bias
++        return out
++
++
++@dataclasses.dataclass(frozen=True)
++class MTPDraftFP8Config:
++    """Declarative config for online Block-128 FP8 quantization of MTP draft models."""
++
++    mode: str = "off"
++    block_size: int = BLOCK_SIZE
++    large_layer_names: Tuple[str, ...] = ("gate_up_proj",)
++
++    def __post_init__(self) -> None:
++        if self.mode not in VALID_DRAFT_FP8_MODES:
++            raise ValueError(
++                f"Invalid MTPDraftFP8Config mode={self.mode!r}; "
++                f"expected one of {VALID_DRAFT_FP8_MODES}"
++            )
++
++    @classmethod
++    def from_cli_mode(cls, mode: str, *, block_size: int = BLOCK_SIZE) -> "MTPDraftFP8Config":
++        norm = str(mode).strip().lower()
++        canonical = _CLI_MODE_TO_CANONICAL.get(norm)
++        if canonical is None:
++            raise ValueError(
++                f"Unknown speculative_draft_fp8_mode={mode!r}; "
++                f"expected one of {sorted(_CLI_MODE_TO_CANONICAL)}"
++            )
++        return cls(mode=canonical, block_size=block_size)
++
++
++def _is_already_fp8_module(mod: nn.Module) -> bool:
++    if isinstance(mod, FP8Block128DraftLinear):
++        return True
++    w = getattr(mod, "weight", None)
++    if isinstance(w, torch.Tensor) and w.dtype in (
++        torch.float8_e4m3fn,
++        getattr(torch, "float8_e4m3fnuz", torch.float8_e4m3fn),
++    ):
++        return True
++    return False
++
++
++def _iter_child_modules(
++    root: nn.Module, prefix: str = ""
++) -> Iterable[Tuple[str, nn.Module, str, nn.Module]]:
++    seen: set[int] = set()
++
++    def _walk(parent: nn.Module, cur: str):
++        if id(parent) in seen:
++            return
++        seen.add(id(parent))
++        for attr, child in list(parent.named_children()):
++            full = f"{cur}.{attr}" if cur else attr
++            yield full, parent, attr, child
++            if not isinstance(child, FP8Block128DraftLinear):
++                yield from _walk(child, full)
++
++    yield from _walk(root, prefix)
++
++
++def apply_mtp_draft_fp8_config(
++    draft_model: nn.Module,
++    config: Union[MTPDraftFP8Config, str],
++    *,
++    target_model: Optional[nn.Module] = None,
++    all_reduce_fn: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
++    tp_size: Optional[int] = None,
++) -> Dict[str, Any]:
++    """Apply Block-128 FP8 quantization strictly to `draft_model` (idempotent)."""
++    cfg = MTPDraftFP8Config.from_cli_mode(config) if isinstance(config, str) else config
++    if cfg.mode == "off":
++        return {
++            "patched": False,
++            "mode": "off",
++            "num_quantized": 0,
++            "lm_head_quantized": False,
++            "bytes_saved": 0,
++        }
++    if target_model is not None and draft_model is target_model:
++        raise ValueError("Refusing to apply MTPDraftFP8Config to target_model")
++    if getattr(draft_model, "_mtp_fp8_draft_patched", False):
++        return dict(getattr(draft_model, "_mtp_fp8_draft_summary", {}))
++
++    quantize_fc = cfg.mode in ("layer_only", "large_projections", "all")
++    quantize_layer = cfg.mode in ("layer_only", "large_projections", "all")
++    quantize_lm_head = cfg.mode in ("lm_head_only", "large_projections", "all")
++    allowlist = frozenset(cfg.large_layer_names) if cfg.mode == "large_projections" else None
++
++    eff_tp = int(tp_size) if tp_size is not None else _default_tp_size()
++    eff_ar = all_reduce_fn if all_reduce_fn is not None else _default_all_reduce()
++    block_size = cfg.block_size
++
++    num_quantized = 0
++    lm_head_quantized = False
++    bf16_bytes = 0
++    fp8_bytes = 0
++
++    def _account(w_orig: torch.Tensor, wrapped: FP8Block128DraftLinear) -> None:
++        nonlocal num_quantized, bf16_bytes, fp8_bytes
++        num_quantized += 1
++        bf16_bytes += int(w_orig.numel()) * int(w_orig.element_size())
++        fp8_bytes += (
++            int(wrapped.weight.numel()) * int(wrapped.weight.element_size())
++            + int(wrapped.weight_scale_inv.numel())
++            * int(wrapped.weight_scale_inv.element_size())
++        )
++
++    if quantize_fc:
++        fc_mod = getattr(draft_model, "fc", None)
++        if isinstance(fc_mod, nn.Module) and not _is_already_fp8_module(fc_mod):
++            w = getattr(fc_mod, "weight", None)
++            if isinstance(w, torch.Tensor) and is_block128_compatible(
++                tuple(w.shape), block_size
++            ):
++                wrapped_fc = FP8Block128DraftLinear.from_linear(
++                    fc_mod,
++                    return_tuple=False,
++                    all_reduce_fn=eff_ar,
++                    tp_size=eff_tp,
++                    block_size=block_size,
++                )
++                draft_model.fc = wrapped_fc
++                _account(w, wrapped_fc)
++
++    if quantize_layer:
++        layer_root = getattr(draft_model, "model", draft_model)
++        prefix = "model" if layer_root is not draft_model else ""
++        for _, parent, attr, child in list(_iter_child_modules(layer_root, prefix)):
++            if attr in _MTP_SKIP_ATTRS or attr == "fc":
++                continue
++            if allowlist is not None and attr not in allowlist:
++                continue
++            w = getattr(child, "weight", None)
++            if not isinstance(w, torch.Tensor) or w.ndim != 2:
++                continue
++            is_linear = (
++                attr in _MTP_LAYER_LINEAR_ATTRS
++                or isinstance(child, nn.Linear)
++                or type(child).__name__ in _SGLANG_TUPLE_LINEAR_CLASSES
++                or attr.endswith("_proj")
++            )
++            if not is_linear or _is_already_fp8_module(child):
++                continue
++            if not is_block128_compatible(tuple(w.shape), block_size):
++                continue
++            wrapped = FP8Block128DraftLinear.from_linear(
++                child,
++                return_tuple=None,
++                all_reduce_fn=eff_ar,
++                tp_size=eff_tp if getattr(child, "reduce_results", False) else 1,
++                block_size=block_size,
++            )
++            setattr(parent, attr, wrapped)
++            _account(w, wrapped)
++
++    if quantize_lm_head:
++        lm_head = getattr(draft_model, "lm_head", None)
++        if isinstance(lm_head, nn.Module) and not _is_already_fp8_module(lm_head):
++            w = getattr(lm_head, "weight", None)
++            if isinstance(w, torch.Tensor) and is_block128_compatible(
++                tuple(w.shape), block_size
++            ):
++                # Rebind ONLY draft_model.lm_head; shared target_model.lm_head stays untouched.
++                wrapped_lh = FP8Block128DraftLinear.from_linear(
++                    lm_head,
++                    return_tuple=False,
++                    all_reduce_fn=eff_ar,
++                    tp_size=eff_tp,
++                    block_size=block_size,
++                )
++                draft_model.lm_head = wrapped_lh
++                lm_head_quantized = True
++                _account(w, wrapped_lh)
++
++    summary: Dict[str, Any] = {
++        "patched": True,
++        "mode": cfg.mode,
++        "num_quantized": num_quantized,
++        "lm_head_quantized": lm_head_quantized,
++        "bytes_saved": max(0, bf16_bytes - fp8_bytes),
++    }
++    draft_model._mtp_fp8_draft_patched = True
++    draft_model._mtp_fp8_draft_summary = summary
++    return dict(summary)
+--- a/python/sglang/srt/speculative/eagle_worker_v2.py
++++ b/python/sglang/srt/speculative/eagle_worker_v2.py
+@@ -92,6 +92,7 @@
+     select_top_k_tokens,
+     spec_stage_span,
+ )
++from sglang.srt.utils import require_gathered_buffer
+ from sglang.srt.utils.async_probe import (
+     maybe_detect_inf,
+     maybe_detect_nan,
+@@ -309,6 +310,33 @@
+             # Share the embedding and lm_head
+             self.draft_runner.model.set_embed_and_head(embed, head)
+             maybe_share_target_lm_head()
++
++        self._maybe_apply_draft_fp8()
++
++    def _maybe_apply_draft_fp8(self):
++        mode = getattr(self.server_args, "speculative_draft_fp8_mode", "none")
++        if not mode or mode == "none":
++            return
++        from sglang.srt.speculative.mtp_draft_fp8 import (
++            MTPDraftFP8Config,
++            apply_mtp_draft_fp8_config,
++        )
++
++        draft_model = self.draft_runner.model
++        target_model = self.target_worker.model_runner.model
++        cfg = MTPDraftFP8Config.from_cli_mode(mode)
++        summary = apply_mtp_draft_fp8_config(
++            draft_model,
++            cfg,
++            target_model=target_model,
++        )
++        log_info_on_rank0(
++            logger,
++            f"Enabled MTPDraftFP8Config(mode={summary['mode']}, "
++            f"layers_converted={summary['num_quantized']}, "
++            f"lm_head_quantized={summary['lm_head_quantized']}, "
++            f"bytes_saved={summary['bytes_saved'] / (1024.0 * 1024.0):.1f} MB)",
++        )
+ 
+     def init_attention_backend(self):
+         # Create multi-step attn backends and cuda graph runners
+@@ -903,6 +931,21 @@
+             and self.cuda_graph_runner_for_draft_extend.can_run_graph(forward_batch)
+         )
+ 
++        # Prune draft-extend lm_head to the 1 last-accepted row per request
++        # (eliminates (num_draft_tokens - 1) / num_draft_tokens wasted GEMM + AllGather).
++        if can_run_decode_cuda_graph:
++            prune_logits = bool(
++                getattr(
++                    self.cuda_graph_runner_for_draft_extend,
++                    "prune_draft_extend_logits",
++                    False,
++                )
++            )
++        else:
++            prune_logits = not require_gathered_buffer(self.server_args)
++        if prune_logits:
++            forward_batch.spec_info.select_index = select_index
++
+         # Eager path publishes the indexer top-k into a worker buffer (the graph
+         # path uses the runner's static buffer). Gathered at select_index below.
+         if self.seed_dsa_topk_from_draft_extend and not can_run_decode_cuda_graph:
+@@ -954,9 +997,10 @@
+             dsa_seed_topk_indices = dsa_extend_topk_capture[select_index]
+ 
+         # Reorganize the spec info for the next batch
+-        draft_logits_output.next_token_logits = draft_logits_output.next_token_logits[
+-            select_index
+-        ]
++        if not prune_logits:
++            draft_logits_output.next_token_logits = (
++                draft_logits_output.next_token_logits[select_index]
++            )
+         if draft_logits_output.hidden_states is not None:
+             draft_logits_output.hidden_states = draft_logits_output.hidden_states[
+                 select_index
+--- a/python/sglang/srt/speculative/eagle_draft_extend_cuda_graph_runner.py
++++ b/python/sglang/srt/speculative/eagle_draft_extend_cuda_graph_runner.py
+@@ -64,6 +64,7 @@
+     extend_seq_lens: torch.Tensor
+     num_correct_drafts: torch.Tensor
+     num_accept_tokens: torch.Tensor
++    select_index: torch.Tensor
+     next_token_logits_buffer: torch.Tensor
+     global_num_tokens_gpu: Optional[torch.Tensor]
+     global_num_tokens_for_logprob_gpu: Optional[torch.Tensor]
+@@ -124,7 +125,15 @@
+         self.deepep_adapter = DeepEPCudaGraphRunnerAdapter()
+ 
+         self.capture_forward_mode = self.forward_mode
+-        self.capture_hidden_mode = CaptureHiddenMode.LAST
++        # Keep FULL hidden capture (matching prepare_for_draft_extend and
++        # MultiLayerEagleDraftExtendCudaGraphRunner) so hidden_states remains
++        # [num_tokens, H] while next_token_logits prunes to [bs, vocab].
++        self.capture_hidden_mode = (
++            CaptureHiddenMode.NULL
++            if self.model_runner.spec_algorithm.is_standalone()
++            else CaptureHiddenMode.FULL
++        )
++        self.prune_draft_extend_logits = not self.require_gathered_buffer
+ 
+         self.capture_bs, _ = get_batch_sizes_to_capture(model_runner)
+ 
+@@ -188,6 +197,7 @@
+             num_accept_tokens = torch.full(
+                 (self.max_bs,), self.captured_req_width, dtype=torch.int32
+             )
++            select_index = torch.zeros((self.max_bs,), dtype=torch.int64)
+ 
+             if self.require_gathered_buffer:
+                 if self.require_mlp_tp_gather:
+@@ -223,9 +233,14 @@
+             else:
+                 vocab_size = self.model_runner.model_config.vocab_size
+ 
++            logits_rows = (
++                self.max_bs
++                if self.prune_draft_extend_logits
++                else self.max_bs * self.captured_req_width
++            )
+             next_token_logits_buffer = (
+                 self.model_runner.graph_shared_output.get_logits_buffer(
+-                    vocab_size, rows=self.max_bs * self.captured_req_width
++                    vocab_size, rows=logits_rows
+                 )
+             )
+ 
+@@ -256,6 +271,7 @@
+             extend_seq_lens=extend_seq_lens,
+             num_correct_drafts=num_correct_drafts,
+             num_accept_tokens=num_accept_tokens,
++            select_index=select_index,
+             next_token_logits_buffer=next_token_logits_buffer,
+             global_num_tokens_gpu=global_num_tokens_gpu,
+             global_num_tokens_for_logprob_gpu=global_num_tokens_for_logprob_gpu,
+@@ -339,10 +355,11 @@
+         )
+         num_correct_drafts = buffers.num_correct_drafts[:bs]
+         num_accept_tokens = buffers.num_accept_tokens[:bs]
+-        next_token_logits_buffer = buffers.next_token_logits_buffer[:num_tokens]
++        num_logit_rows = bs if self.prune_draft_extend_logits else num_tokens
++        next_token_logits_buffer = buffers.next_token_logits_buffer[:num_logit_rows]
+ 
+-        # pruned_states = num_tokens (all tokens)
+-        num_tokens_for_logprob = num_tokens
++        # pruned_states = bs when pruning draft-extend logits, else num_tokens
++        num_tokens_for_logprob = num_logit_rows
+ 
+         if self.require_mlp_tp_gather:
+             global_num_tokens_cpu = [num_tokens] * self.attn_dp_size
+@@ -376,6 +393,9 @@
+             num_accept_tokens=num_accept_tokens,
+             # Padded tree width per req; drives the constant qo layout.
+             num_tokens_per_req=self.captured_req_width,
++            select_index=(
++                buffers.select_index[:bs] if self.prune_draft_extend_logits else None
++            ),
+         )
+ 
+         forward_batch = ForwardBatch(
+@@ -399,7 +419,7 @@
+             global_dp_buffer_len=global_dp_buffer_len,
+             spec_algorithm=self.model_runner.spec_algorithm,
+             spec_info=spec_info,
+-            capture_hidden_mode=CaptureHiddenMode.LAST,
++            capture_hidden_mode=self.capture_hidden_mode,
+         )
+ 
+         if self.buffers.dsa_seed_topk_capture is not None:
+@@ -493,6 +513,7 @@
+             buffers.num_correct_drafts.fill_(self.captured_req_width)
+             buffers.num_accept_tokens.fill_(self.captured_req_width)
+             buffers.extend_seq_lens.fill_(self.captured_req_width)
++            buffers.select_index.zero_()
+ 
+         # Batch the small per-field device copies into a grouped foreach copy
+         # (one foreach call per dtype pair) to cut launch overhead. hidden_states
+@@ -522,6 +543,24 @@
+             copy_srcs.append(forward_batch.spec_info.num_correct_drafts)
+             copy_dsts.append(buffers.num_accept_tokens[:raw_bs])
+             copy_srcs.append(forward_batch.spec_info.num_accept_tokens)
++        if self.prune_draft_extend_logits:
++            if forward_batch.spec_info.select_index is not None:
++                copy_dsts.append(buffers.select_index[:raw_bs])
++                copy_srcs.append(forward_batch.spec_info.select_index)
++            elif forward_batch.spec_info.num_accept_tokens is not None:
++                sel = (
++                    torch.arange(
++                        0,
++                        num_tokens,
++                        self.captured_req_width,
++                        dtype=torch.int64,
++                        device=self.device,
++                    )
++                    + forward_batch.spec_info.num_accept_tokens.to(torch.int64)
++                    - 1
++                )
++                copy_dsts.append(buffers.select_index[:raw_bs])
++                copy_srcs.append(sel)
+         _grouped_foreach_copy_(copy_dsts, copy_srcs)
+ 
+         # hidden_states is large + contiguous: copy_() uses the cudaMemcpyAsync
+@@ -601,8 +640,13 @@
+         with device_timer_ctx(self.model_runner.device_timer, "eagle_draft_extend"):
+             out = self._replay_graph(shape_key, forward_batch)
+ 
++        num_logit_rows = raw_bs if self.prune_draft_extend_logits else num_tokens
+         out = LogitsProcessorOutput(
+-            next_token_logits=out.next_token_logits[:num_tokens],
+-            hidden_states=out.hidden_states[:num_tokens],
++            next_token_logits=out.next_token_logits[:num_logit_rows],
++            hidden_states=(
++                out.hidden_states[:num_tokens]
++                if out.hidden_states is not None
++                else None
++            ),
+         )
+         return out

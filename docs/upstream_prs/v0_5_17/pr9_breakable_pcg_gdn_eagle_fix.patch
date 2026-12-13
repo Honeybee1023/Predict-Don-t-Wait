@@ -1,0 +1,524 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #9: Fix Breakable Prefill CUDA Graph on Hybrid GDN/Mamba + EAGLE
+#        (Slice Padded Full-Attn & GDN/Linear-Attn Extend to [:raw_num_tokens],
+#         Add FLA padding_option="zero", Zero Padded Linear-Attention PCG Tail
+#         & Propagate Mamba Radix Track)
+# Motivation:
+#   1. Padded-tail divergence in breakable PCG on full attention (`radix_attention.py`)
+#      and hybrid GDN models (`radix_linear_attention.py`, `gdn_backend.py`, FLA):
+#      - Under non-DP breakable PCG replay, `forward_batch.num_token_non_padded_cpu`
+#        can be `None`, so:
+#        (a) `radix_attention.py` (`_unified_attention_with_output_impl`,
+#            `unified_sparse_attention_with_output`, `attention_with_output_extra_kwargs`)
+#            slices with `[:None]`, passing full bucket-padded `q/k/v` (`[bkt, ...]`),
+#            padded `_attn_output`, and zero-padded `out_cache_loc` (`[raw:bkt] == 0`)
+#            into `set_kv_buffer` and FA3 `forward_extend` (even when `raw % 64 == 0`!).
+#        (b) `radix_linear_attention.py:unified_linear_attention_with_output` passes
+#            full bucket-padded tensors (`[bkt, ...]`) into `GDNAttnBackend.forward_extend`
+#            while `forward_batch.extend_num_tokens == ext < bkt` and `query_start_loc`
+#            ends at `ext`.
+#      - `causal_conv1d_fn` (`causal_conv1d_triton.py`) allocates `torch.empty_like(x)` of
+#        length `bkt` and only writes `[:ext]`, leaving `[ext:bkt]` as uninitialized GPU
+#        memory; `fused_qkv_split_gdn_prefill`, `fused_gdn_gating`, and FLA chunk kernels
+#        then operate on `T = bkt` (which also changes `chunk_o.py`'s `BT` for `ext <= 32`!).
+#      - Simultaneously, every `tl.load(..., boundary_check=...)` across FLA's GDN forward
+#        kernels (`chunk_fwd.py`, `wy_fast.py`, `chunk_delta_h.py`, `chunk_o.py`,
+#        `cumsum.py`, `l2norm.py`) omits `padding_option="zero"`, leaving out-of-bounds
+#        lanes in partial chunks (`ext % 64 != 0`) undefined in Triton PTX so undefined
+#        register/memory values contract into `tl.dot(...)` for `A`, `w`, `u`, `h`, and `o`.
+#   2. Uninitialized PCG output tail in `radix_linear_attention.py`:
+#      - `RadixLinearAttention.forward` allocates `output = torch.empty((1, seq_len, ...))`
+#        from the captured CUDA-graph mempool and omitted `_zero_padded_pcg_tail`, letting
+#        garbage in `output[:, ext:]` reach downstream `RMSNormGated` / FP8 GEMM tiles.
+#   3. EAGLE Mamba radix tracking & `num_token_non_padded_cpu` in `prefill_cuda_graph_runner.py`:
+#      - `_is_mamba_track_enabled()` gated on `spec_algorithm.is_none()` instead of
+#        `not self.model_runner.is_draft_worker`, `load_batch()` clobbered
+#        `mamba_track_*` when slots were absent or exposed stale slots when `None`,
+#        and `load_batch()` forwarded `num_token_non_padded_cpu=None` verbatim instead
+#        of falling back to `num_tokens` (matching capture time).
+# Fixes:
+#   1. `radix_attention.py`: add `_resolve_real_num_tokens(forward_batch, context, padded)`
+#      falling back to `context.raw_num_tokens` when `num_token_non_padded_cpu is None`
+#      and `0 < context.raw_num_tokens < padded`, and apply it across all 3 split ops
+#      (`_unified_attention_with_output_impl`, `unified_sparse_attention_with_output`,
+#      `attention_with_output_extra_kwargs`) so `q/k/v`, `out_cache_loc`, and `_attn_output`
+#      are sliced to `[:raw_num_tokens]` before `set_kv_buffer` / FA3.
+#   2. `radix_linear_attention.py`: narrow `real_num_tokens` to `context.raw_num_tokens`
+#      on non-DP padded PCG replay (non-`TARGET_VERIFY`) before calling the linear-attention
+#      backend, and zero the padded token tail via `_zero_padded_pcg_tail(output.squeeze(0), context)`.
+#   3. `gdn_backend.py`: defense-in-depth `[:ext]` slice of `mixed_qkv`, `a`, `b` in
+#      `GDNAttnBackend.forward_extend` when `not is_target_verify` and
+#      `0 < forward_batch.extend_num_tokens < seq_len` (outside CUDA-graph capture),
+#      returning a zero-tailed `(1, seq_len, HV, V)` tensor if the caller passed padded inputs.
+#   4. `fla/{chunk_fwd,wy_fast,chunk_delta_h,chunk_o,cumsum,l2norm}.py`: add
+#      `padding_option="zero"` to all 39 `tl.load(..., boundary_check=...)` sites so
+#      partial-chunk OOB lanes are strictly zeroed.
+#   5. `prefill_cuda_graph_runner.py`: gate `_is_mamba_track_enabled()` on
+#      `not self.model_runner.is_draft_worker`, mirror `extract_buffer` presence
+#      semantics for `mamba_track_{indices,mask,seqlens}` in `load_batch()`, and
+#      fall back `num_token_non_padded_cpu` to `num_tokens` when `None`.
+# Apply to sgl-project/sglang repo: git apply pr9_breakable_pcg_gdn_eagle_fix.patch
+# Apply to installed site-packages/: patch -p2 < pr9_breakable_pcg_gdn_eagle_fix.patch
+--- a/python/sglang/srt/layers/radix_attention.py
++++ b/python/sglang/srt/layers/radix_attention.py
+@@ -69,6 +69,25 @@
+         buf.view(first_dim, elems_per_token)[actual_tokens:].zero_()
+ 
+ 
++def _resolve_real_num_tokens(
++    forward_batch, context, padded_num_tokens: int
++) -> Optional[int]:
++    """Resolve unpadded token count for PCG/BCG split-op slicing.
++
++    Falls back to ``context.raw_num_tokens`` when ``num_token_non_padded_cpu``
++    is ``None`` under non-DP padded PCG replay so ``q/k/v``, ``out_cache_loc``,
++    and ``_attn_output`` are narrowed before ``set_kv_buffer`` and attention.
++    """
++    real_num_tokens = forward_batch.num_token_non_padded_cpu
++    if (
++        real_num_tokens is None
++        and context.raw_num_tokens is not None
++        and 0 < context.raw_num_tokens < padded_num_tokens
++    ):
++        return context.raw_num_tokens
++    return real_num_tokens
++
++
+ if TYPE_CHECKING:
+     from sglang.srt.layers.quantization.base_config import QuantizationConfig
+     from sglang.srt.model_executor.forward_batch_info import ForwardBatch
+@@ -312,7 +331,9 @@
+     forward_batch = context.forward_batch
+     attention_layers = context.attention_layers
+     attention_layer = attention_layers[layer_id]
+-    real_query_num_tokens = forward_batch.num_token_non_padded_cpu
++    real_query_num_tokens = _resolve_real_num_tokens(
++        forward_batch, context, query.shape[0]
++    )
+     # Ordinary PCG attention pads Q/K/V to the same token bucket. Prefix MHA
+     # instead supplies a fixed-capacity K/V chunk whose extent is independent
+     # of the suffix queries, so its caller must preserve that separate extent.
+@@ -504,7 +525,9 @@
+     context = get_tc_piecewise_forward_context()
+     forward_batch = context.forward_batch
+     attention_layer = context.attention_layers[layer_id]
+-    real_num_tokens = forward_batch.num_token_non_padded_cpu
++    real_num_tokens = _resolve_real_num_tokens(
++        forward_batch, context, query.shape[0]
++    )
+ 
+     query = query[:real_num_tokens]
+     if key is not None:
+@@ -571,7 +594,9 @@
+     context = get_tc_piecewise_forward_context()
+     forward_batch = context.forward_batch
+     attention_layer = context.attention_layers[layer_id]
+-    real_num_tokens = forward_batch.num_token_non_padded_cpu
++    real_num_tokens = _resolve_real_num_tokens(
++        forward_batch, context, query.shape[0]
++    )
+ 
+     query = query[:real_num_tokens]
+     if key is not None:
+--- a/python/sglang/srt/layers/radix_linear_attention.py
++++ b/python/sglang/srt/layers/radix_linear_attention.py
+@@ -21,6 +21,7 @@
+ from torch import nn
+ 
+ from sglang.srt.compilation.compilation_config import register_split_op
++from sglang.srt.layers.radix_attention import _zero_padded_pcg_tail
+ from sglang.srt.model_executor.forward_context import get_attn_backend
+ from sglang.srt.model_executor.runner_backend_utils.breakable_cuda_graph import (
+     eager_on_graph,
+@@ -138,6 +139,13 @@
+     attention_layers = context.attention_layers
+     attention_layer = attention_layers[layer_id]
+     real_num_tokens = forward_batch.num_token_non_padded_cpu
++    if (
++        real_num_tokens is None
++        and context.raw_num_tokens is not None
++        and 0 < context.raw_num_tokens < mixed_qkv.shape[0]
++        and not forward_batch.forward_mode.is_target_verify()
++    ):
++        real_num_tokens = context.raw_num_tokens
+ 
+     original_out_cache_loc = forward_batch.out_cache_loc
+     # Keep the original ForwardBatch object and only narrow cache locations for
+@@ -154,6 +162,20 @@
+     forward_batch.out_cache_loc = original_out_cache_loc
+ 
+     output[:, :real_num_tokens].copy_(ret)
++    # During PCG replay the linear-attention backend writes only the narrowed
++    # real-token slice (output[:, :real_num_tokens]) and leaves padded positions
++    # as uninitialized torch.empty graph-mempool garbage. Zero the padded tail
++    # along the token axis (dim 1 of (1, seq_len, num_v_heads, head_v_dim)) so
++    # NaN/Inf or extreme values cannot corrupt downstream RMSNormGated, FP8 GEMM
++    # tiles, residual connections, or allreduce.
++    if (
++        real_num_tokens is not None
++        and context.raw_num_tokens is not None
++        and real_num_tokens < context.raw_num_tokens
++    ):
++        output[:, real_num_tokens:].zero_()
++    else:
++        _zero_padded_pcg_tail(output.squeeze(0), context)
+     return
+ 
+ 
+--- a/python/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py
++++ b/python/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py
+@@ -538,7 +538,7 @@
+         return (
+             self.model_runner.server_args.enable_mamba_extra_buffer()
+             and not self.model_runner.server_args.disable_radix_cache
+-            and self.model_runner.spec_algorithm.is_none()
++            and not self.model_runner.is_draft_worker
+         )
+ 
+     def _cache_loc_dtype(self):
+@@ -1436,15 +1436,20 @@
+         mamba_track_indices = (
+             _slot("mamba_track_indices")
+             if registry.has_slot("mamba_track_indices")
+-            else None
++            and forward_batch.mamba_track_indices is not None
++            else forward_batch.mamba_track_indices
+         )
+         mamba_track_mask = (
+-            _slot("mamba_track_mask") if registry.has_slot("mamba_track_mask") else None
++            _slot("mamba_track_mask")
++            if registry.has_slot("mamba_track_mask")
++            and forward_batch.mamba_track_mask is not None
++            else forward_batch.mamba_track_mask
+         )
+         mamba_track_seqlens = (
+             _slot("mamba_track_seqlens")
+             if registry.has_slot("mamba_track_seqlens")
+-            else None
++            and forward_batch.mamba_track_seqlens is not None
++            else forward_batch.mamba_track_seqlens
+         )
+ 
+         input_ids = _slot("input_ids")
+@@ -1524,7 +1529,11 @@
+             spec_info=forward_batch.spec_info,
+             capture_hidden_mode=forward_batch.capture_hidden_mode,
+             num_token_non_padded=num_token_non_padded,
+-            num_token_non_padded_cpu=forward_batch.num_token_non_padded_cpu,
++            num_token_non_padded_cpu=(
++                forward_batch.num_token_non_padded_cpu
++                if forward_batch.num_token_non_padded_cpu is not None
++                else num_tokens
++            ),
+             global_forward_mode=pcg_global_forward_mode,
+             lora_ids=forward_batch.lora_ids,
+             sampling_info=forward_batch.sampling_info,
+--- a/python/sglang/srt/layers/attention/linear/gdn_backend.py
++++ b/python/sglang/srt/layers/attention/linear/gdn_backend.py
+@@ -480,6 +480,21 @@
+         seq_len = mixed_qkv.shape[0]
+ 
+         is_target_verify = forward_batch.forward_mode.is_target_verify()
++        padded_seq_len: Optional[int] = None
++        if not is_target_verify:
++            extend_num_tokens = forward_batch.extend_num_tokens
++            if (
++                extend_num_tokens is not None
++                and 0 < extend_num_tokens < seq_len
++                and not (
++                    mixed_qkv.is_cuda and torch.cuda.is_current_stream_capturing()
++                )
++            ):
++                padded_seq_len = seq_len
++                seq_len = extend_num_tokens
++                mixed_qkv = mixed_qkv[:seq_len]
++                a = a[:seq_len]
++                b = b[:seq_len]
+         forward_metadata = self.forward_metadata
+ 
+         query_start_loc = forward_metadata.query_start_loc
+@@ -700,6 +715,13 @@
+                     forward_batch, h, ssm_states, forward_metadata
+                 )
+ 
++        if padded_seq_len is not None and core_attn_out.shape[1] != padded_seq_len:
++            padded_out = core_attn_out.new_zeros(
++                (core_attn_out.shape[0], padded_seq_len, *core_attn_out.shape[2:])
++            )
++            padded_out[:, :seq_len].copy_(core_attn_out)
++            core_attn_out = padded_out
++
+         return core_attn_out
+ 
+     def _replayssm_fold_target_verify(
+--- a/python/sglang/kernels/ops/attention/fla/chunk_fwd.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk_fwd.py
+@@ -103,10 +103,10 @@
+     p_b1 = tl.make_block_ptr(beta + bos * H + i_h, (T,), (H,), (i_tc1,), (BC,), (0,))
+     p_b2 = tl.make_block_ptr(beta + bos * H + i_h, (T,), (H,), (i_tc2,), (BC,), (0,))
+     p_b3 = tl.make_block_ptr(beta + bos * H + i_h, (T,), (H,), (i_tc3,), (BC,), (0,))
+-    b_b0 = tl.load(p_b0, boundary_check=(0,)).to(tl.float32)
+-    b_b1 = tl.load(p_b1, boundary_check=(0,)).to(tl.float32)
+-    b_b2 = tl.load(p_b2, boundary_check=(0,)).to(tl.float32)
+-    b_b3 = tl.load(p_b3, boundary_check=(0,)).to(tl.float32)
++    b_b0 = tl.load(p_b0, boundary_check=(0,), padding_option="zero").to(tl.float32)
++    b_b1 = tl.load(p_b1, boundary_check=(0,), padding_option="zero").to(tl.float32)
++    b_b2 = tl.load(p_b2, boundary_check=(0,), padding_option="zero").to(tl.float32)
++    b_b3 = tl.load(p_b3, boundary_check=(0,), padding_option="zero").to(tl.float32)
+ 
+     # load gate if used
+     if USE_G:
+@@ -115,10 +115,10 @@
+         p_g2 = tl.make_block_ptr(g + bos * H + i_h, (T,), (H,), (i_tc2,), (BC,), (0,))
+         p_g3 = tl.make_block_ptr(g + bos * H + i_h, (T,), (H,), (i_tc3,), (BC,), (0,))
+ 
+-        b_g0 = tl.load(p_g0, boundary_check=(0,)).to(tl.float32)
+-        b_g1 = tl.load(p_g1, boundary_check=(0,)).to(tl.float32)
+-        b_g2 = tl.load(p_g2, boundary_check=(0,)).to(tl.float32)
+-        b_g3 = tl.load(p_g3, boundary_check=(0,)).to(tl.float32)
++        b_g0 = tl.load(p_g0, boundary_check=(0,), padding_option="zero").to(tl.float32)
++        b_g1 = tl.load(p_g1, boundary_check=(0,), padding_option="zero").to(tl.float32)
++        b_g2 = tl.load(p_g2, boundary_check=(0,), padding_option="zero").to(tl.float32)
++        b_g3 = tl.load(p_g3, boundary_check=(0,), padding_option="zero").to(tl.float32)
+ 
+     ############################################################################
+     # Step 1: compute all 10 lower-triangular [BC, BC] blocks of K @ K^T
+@@ -142,7 +142,7 @@
+         p_k0 = tl.make_block_ptr(
+             k, (T, K), (Hg * K, 1), (i_tc0, i_k * BK), (BC, BK), (1, 0)
+         )
+-        b_k0 = tl.load(p_k0, boundary_check=(0, 1))
++        b_k0 = tl.load(p_k0, boundary_check=(0, 1), padding_option="zero")
+         # diagonal block 0
+         b_A00 += tl.dot(b_k0, tl.trans(b_k0))
+ 
+@@ -150,7 +150,7 @@
+             p_k1 = tl.make_block_ptr(
+                 k, (T, K), (Hg * K, 1), (i_tc1, i_k * BK), (BC, BK), (1, 0)
+             )
+-            b_k1 = tl.load(p_k1, boundary_check=(0, 1))
++            b_k1 = tl.load(p_k1, boundary_check=(0, 1), padding_option="zero")
+             # diagonal block 1
+             b_A11 += tl.dot(b_k1, tl.trans(b_k1))
+             # off-diagonal (1,0)
+@@ -160,7 +160,7 @@
+                 p_k2 = tl.make_block_ptr(
+                     k, (T, K), (Hg * K, 1), (i_tc2, i_k * BK), (BC, BK), (1, 0)
+                 )
+-                b_k2 = tl.load(p_k2, boundary_check=(0, 1))
++                b_k2 = tl.load(p_k2, boundary_check=(0, 1), padding_option="zero")
+                 # diagonal block 2
+                 b_A22 += tl.dot(b_k2, tl.trans(b_k2))
+                 # off-diagonal (2,0), (2,1)
+@@ -171,7 +171,7 @@
+                     p_k3 = tl.make_block_ptr(
+                         k, (T, K), (Hg * K, 1), (i_tc3, i_k * BK), (BC, BK), (1, 0)
+                     )
+-                    b_k3 = tl.load(p_k3, boundary_check=(0, 1))
++                    b_k3 = tl.load(p_k3, boundary_check=(0, 1), padding_option="zero")
+                     # diagonal block 3
+                     b_A33 += tl.dot(b_k3, tl.trans(b_k3))
+                     # off-diagonal (3,0), (3,1), (3,2)
+--- a/python/sglang/kernels/ops/attention/fla/wy_fast.py
++++ b/python/sglang/kernels/ops/attention/fla/wy_fast.py
+@@ -59,9 +59,9 @@
+     p_A = tl.make_block_ptr(
+         A + (bos * H + i_h) * BT, (T, BT), (H * BT, 1), (i_t * BT, 0), (BT, BT), (1, 0)
+     )
+-    b_beta = tl.load(p_beta, boundary_check=(0,))
+-    b_A = tl.load(p_A, boundary_check=(0, 1))
+-    b_g = tl.exp(tl.load(p_g, boundary_check=(0,)))
++    b_beta = tl.load(p_beta, boundary_check=(0,), padding_option="zero")
++    b_A = tl.load(p_A, boundary_check=(0, 1), padding_option="zero")
++    b_g = tl.exp(tl.load(p_g, boundary_check=(0,), padding_option="zero"))
+ 
+     for i_v in range(tl.cdiv(V, BV)):
+         p_v = tl.make_block_ptr(
+@@ -80,7 +80,7 @@
+             (BT, BV),
+             (1, 0),
+         )
+-        b_v = tl.load(p_v, boundary_check=(0, 1))
++        b_v = tl.load(p_v, boundary_check=(0, 1), padding_option="zero")
+         b_vb = (b_v * b_beta[:, None]).to(b_v.dtype)
+         b_u = tl.dot(b_A, b_vb, allow_tf32=False)
+         tl.store(p_u, b_u.to(p_u.dtype.element_ty), boundary_check=(0, 1))
+@@ -102,7 +102,7 @@
+             (BT, BK),
+             (1, 0),
+         )
+-        b_k = tl.load(p_k, boundary_check=(0, 1))
++        b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+         b_kb = (b_k * b_beta[:, None] * b_g[:, None]).to(b_k.dtype)
+         b_w = tl.dot(b_A, b_kb)
+         tl.store(p_w, b_w.to(p_w.dtype.element_ty), boundary_check=(0, 1))
+--- a/python/sglang/kernels/ops/attention/fla/chunk_delta_h.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk_delta_h.py
+@@ -132,22 +132,22 @@
+     # load initial state
+     if USE_INITIAL_STATE and valid_state:
+         p_h0_1 = tl.make_block_ptr(h0, (V, K), (K, 1), (i_v * BV, 0), (BV, 64), (1, 0))
+-        b_h1 += tl.load(p_h0_1, boundary_check=(0, 1)).to(tl.float32)
++        b_h1 += tl.load(p_h0_1, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+         if K > 64:
+             p_h0_2 = tl.make_block_ptr(
+                 h0, (V, K), (K, 1), (i_v * BV, 64), (BV, 64), (1, 0)
+             )
+-            b_h2 += tl.load(p_h0_2, boundary_check=(0, 1)).to(tl.float32)
++            b_h2 += tl.load(p_h0_2, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+         if K > 128:
+             p_h0_3 = tl.make_block_ptr(
+                 h0, (V, K), (K, 1), (i_v * BV, 128), (BV, 64), (1, 0)
+             )
+-            b_h3 += tl.load(p_h0_3, boundary_check=(0, 1)).to(tl.float32)
++            b_h3 += tl.load(p_h0_3, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+         if K > 192:
+             p_h0_4 = tl.make_block_ptr(
+                 h0, (V, K), (K, 1), (i_v * BV, 192), (BV, 64), (1, 0)
+             )
+-            b_h4 += tl.load(p_h0_4, boundary_check=(0, 1)).to(tl.float32)
++            b_h4 += tl.load(p_h0_4, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+ 
+     # main recurrence
+     for i_t in range(NT):
+@@ -174,30 +174,30 @@
+         p_w = tl.make_block_ptr(
+             w, (T, K), (stride_w, 1), (i_t * BT, 0), (BT, 64), (1, 0)
+         )
+-        b_w = tl.load(p_w, boundary_check=(0, 1))
++        b_w = tl.load(p_w, boundary_check=(0, 1), padding_option="zero")
+         b_v = tl.dot(b_w, tl.trans(b_h1).to(b_w.dtype))
+         if K > 64:
+             p_w = tl.make_block_ptr(
+                 w, (T, K), (stride_w, 1), (i_t * BT, 64), (BT, 64), (1, 0)
+             )
+-            b_w = tl.load(p_w, boundary_check=(0, 1))
++            b_w = tl.load(p_w, boundary_check=(0, 1), padding_option="zero")
+             b_v += tl.dot(b_w, tl.trans(b_h2).to(b_w.dtype))
+         if K > 128:
+             p_w = tl.make_block_ptr(
+                 w, (T, K), (stride_w, 1), (i_t * BT, 128), (BT, 64), (1, 0)
+             )
+-            b_w = tl.load(p_w, boundary_check=(0, 1))
++            b_w = tl.load(p_w, boundary_check=(0, 1), padding_option="zero")
+             b_v += tl.dot(b_w, tl.trans(b_h3).to(b_w.dtype))
+         if K > 192:
+             p_w = tl.make_block_ptr(
+                 w, (T, K), (stride_w, 1), (i_t * BT, 192), (BT, 64), (1, 0)
+             )
+-            b_w = tl.load(p_w, boundary_check=(0, 1))
++            b_w = tl.load(p_w, boundary_check=(0, 1), padding_option="zero")
+             b_v += tl.dot(b_w, tl.trans(b_h4).to(b_w.dtype))
+         p_v = tl.make_block_ptr(
+             v, (T, V), (stride_v, 1), (i_t * BT, i_v * BV), (BT, BV), (1, 0)
+         )
+-        b_v = tl.load(p_v, boundary_check=(0, 1)) - b_v
++        b_v = tl.load(p_v, boundary_check=(0, 1), padding_option="zero") - b_v
+ 
+         if SAVE_NEW_VALUE:
+             p_v = tl.make_block_ptr(
+@@ -211,7 +211,7 @@
+             p_g = tl.make_block_ptr(
+                 g + bos * H + i_h, (T,), (H,), (i_t * BT,), (BT,), (0,)
+             )
+-            b_g = tl.load(p_g, boundary_check=(0,))
++            b_g = tl.load(p_g, boundary_check=(0,), padding_option="zero")
+             b_v = b_v * safe_exp(b_g_last - b_g)[:, None]
+             b_g_last = exp(b_g_last)
+             b_h1 = b_h1 * b_g_last
+@@ -271,25 +271,25 @@
+         p_k = tl.make_block_ptr(
+             k, (K, T), (1, stride_k), (0, i_t * BT), (64, BT), (0, 1)
+         )
+-        b_k = tl.load(p_k, boundary_check=(0, 1))
++        b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+         b_h1 += tl.trans(tl.dot(b_k, b_v))
+         if K > 64:
+             p_k = tl.make_block_ptr(
+                 k, (K, T), (1, stride_k), (64, i_t * BT), (64, BT), (0, 1)
+             )
+-            b_k = tl.load(p_k, boundary_check=(0, 1))
++            b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+             b_h2 += tl.trans(tl.dot(b_k, b_v))
+         if K > 128:
+             p_k = tl.make_block_ptr(
+                 k, (K, T), (1, stride_k), (128, i_t * BT), (64, BT), (0, 1)
+             )
+-            b_k = tl.load(p_k, boundary_check=(0, 1))
++            b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+             b_h3 += tl.trans(tl.dot(b_k, b_v))
+         if K > 192:
+             p_k = tl.make_block_ptr(
+                 k, (K, T), (1, stride_k), (192, i_t * BT), (64, BT), (0, 1)
+             )
+-            b_k = tl.load(p_k, boundary_check=(0, 1))
++            b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+             b_h4 += tl.trans(tl.dot(b_k, b_v))
+ 
+     # epilogue
+--- a/python/sglang/kernels/ops/attention/fla/chunk_o.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk_o.py
+@@ -87,11 +87,11 @@
+             h, (V, K), (K, 1), (i_v * BV, i_k * BK), (BV, BK), (1, 0)
+         )
+         # [BT, BK]
+-        b_q = tl.load(p_q, boundary_check=(0, 1))
++        b_q = tl.load(p_q, boundary_check=(0, 1), padding_option="zero")
+         # [BK, BT]
+-        b_k = tl.load(p_k, boundary_check=(0, 1))
++        b_k = tl.load(p_k, boundary_check=(0, 1), padding_option="zero")
+         # [BV, BK]
+-        b_h = tl.load(p_h, boundary_check=(0, 1))
++        b_h = tl.load(p_h, boundary_check=(0, 1), padding_option="zero")
+ 
+         # [BT, BK] @ [BK, BV] -> [BT, BV]
+         b_o += tl.dot(b_q, tl.trans(b_h))
+@@ -101,7 +101,7 @@
+     if USE_G:
+         g += bos * H + i_h
+         p_g = tl.make_block_ptr(g, (T,), (H,), (i_t * BT,), (BT,), (0,))
+-        b_g = tl.load(p_g, boundary_check=(0,))
++        b_g = tl.load(p_g, boundary_check=(0,), padding_option="zero")
+         b_o = b_o * exp(b_g)[:, None]
+         b_A = b_A * safe_exp(b_g[:, None] - b_g[None, :])
+ 
+@@ -115,7 +115,7 @@
+     p_o = tl.make_block_ptr(
+         o, (T, V), (H * V, 1), (i_t * BT, i_v * BV), (BT, BV), (1, 0)
+     )
+-    b_v = tl.load(p_v, boundary_check=(0, 1))
++    b_v = tl.load(p_v, boundary_check=(0, 1), padding_option="zero")
+ 
+     # to fix mma -> mma layout conversion
+     # already solved by triton v3.2 or higher
+--- a/python/sglang/kernels/ops/attention/fla/cumsum.py
++++ b/python/sglang/kernels/ops/attention/fla/cumsum.py
+@@ -58,7 +58,7 @@
+         p_s = tl.make_block_ptr(s + bos * H + i_h, (T,), (H,), (i_t * BT,), (BT,), (0,))
+         p_o = tl.make_block_ptr(o + bos * H + i_h, (T,), (H,), (i_t * BT,), (BT,), (0,))
+     # [BT]
+-    b_s = tl.load(p_s, boundary_check=(0,)).to(tl.float32)
++    b_s = tl.load(p_s, boundary_check=(0,), padding_option="zero").to(tl.float32)
+     b_o = tl.cumsum(b_s, axis=0)
+     if REVERSE:
+         b_z = tl.sum(b_s, axis=0)
+@@ -149,7 +149,7 @@
+             (1, 0),
+         )
+     # [BT, BS]
+-    b_s = tl.load(p_s, boundary_check=(0, 1)).to(tl.float32)
++    b_s = tl.load(p_s, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+     b_o = tl.dot(m_s, b_s, allow_tf32=False)
+     if HAS_SCALE:
+         b_o *= scale
+--- a/python/sglang/kernels/ops/attention/fla/l2norm.py
++++ b/python/sglang/kernels/ops/attention/fla/l2norm.py
+@@ -63,7 +63,7 @@
+ ):
+     i_t = tl.program_id(0)
+     p_x = tl.make_block_ptr(x, (T, D), (D, 1), (i_t * BT, 0), (BT, BD), (1, 0))
+-    b_x = tl.load(p_x, boundary_check=(0, 1)).to(tl.float32)
++    b_x = tl.load(p_x, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
+     b_var = tl.sum(b_x * b_x, axis=1)
+     b_y = b_x / tl.sqrt(b_var + eps)[:, None]
+     p_y = tl.make_block_ptr(y, (T, D), (D, 1), (i_t * BT, 0), (BT, BD), (1, 0))

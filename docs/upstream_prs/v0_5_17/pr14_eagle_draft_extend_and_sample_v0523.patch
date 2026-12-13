@@ -1,0 +1,307 @@
+# Upstream PR Patch for sgl-project/sglang (0.5.17 wheel)
+# PR #14: Fast EAGLE-3 Draft-Extend CG Replay and Vectorized Prefill Rotation
+#
+# Motivation:
+#   Two zero-math-change hot-path inefficiencies remain in SGLang 0.5.17's
+#   EAGLE-3 speculative decoding pipeline:
+#     1. `layers/attention/flashattention_backend.py` (`_apply_cuda_graph_metadata`,
+#        `DRAFT_EXTEND_V2` branch):
+#        Under sync-free overlap (`seq_lens_cpu is None`), `metadata.max_seq_len_k`
+#        falls back to `self.max_context_len` (e.g., 262,144 tokens) and copies
+#        the full-width page table (`max_seq_pages`) through temporary gather and
+#        floor-div allocations on every draft-extend replay, plus recomputes
+#        `torch.cumsum(extend_seq_lens)` even when every request has uniform
+#        `extend_seq_lens`.
+#     2. `speculative/eagle_worker_v2.py` (`_draft_extend_for_prefill`):
+#        Shifts `batch.input_ids` left by 1 and appends per-request tail tokens
+#        via a Python `for` loop (`2*B` GPU ops + `B` temporary `torch.cat`
+#        allocations per prefill batch).
+#
+# Fix & Safety Invariants:
+#   - `flashattention_backend.py` (`DRAFT_EXTEND_V2` CG replay):
+#     * Replace the full-width `req_to_token` gather/div/copy with on-device
+#       `build_trtllm_mha_page_table(...)` (0 temp allocations, touches only
+#       active `cache_seqlens` pages) whenever `4096 % self.page_size == 0` and
+#       either SWA is disabled or `_in_graph_full_to_swa_index_mapping()` is
+#       non-None (cleanly falling back for `UnifiedSWAKVPool`).
+#     * Reuse the shared `draft_extend_metadata["cu_seqlens_q"]` buffer in place
+#       when `extend_seq_lens` is uniform (strictly preserving CG `data_ptr()`),
+#       invalidating `cu_seqlens_q_uniform_step` on ragged updates and inside
+#       `init_forward_metadata_in_graph()`.
+#   - `eagle_worker_v2.py` (`_draft_extend_for_prefill`):
+#     * Replace the `2*B`-op Python loop with at most 2 vectorized GPU ops
+#       (`new_input_ids[:-1].copy_(input_ids[1:])` + `index_copy_` with a single
+#       pinned async H2D of tail positions for `bs > 1`, or 0 H2D for `bs == 1`
+#       / `all_ones`).
+#   - Zero external dependencies, 100% TP-deterministic, and cleanly stacks on
+#     top of PR #1-#13 with --fuzz=0 (commutative with PR #4 and PR #13).
+#
+# Apply to sgl-project/sglang repo root:
+#   git apply docs/upstream_prs/pr14_eagle_draft_extend_and_sample_v0523.patch
+#   # or: patch --dry-run -p1 --fuzz=0 < docs/upstream_prs/pr14_eagle_draft_extend_and_sample_v0523.patch
+# Apply to installed site-packages/:
+#   patch --dry-run -p2 --fuzz=0 < docs/upstream_prs/pr14_eagle_draft_extend_and_sample_v0523.patch
+#
+--- a/python/sglang/srt/layers/attention/flashattention_backend.py
++++ b/python/sglang/srt/layers/attention/flashattention_backend.py
+@@ -382,6 +382,9 @@
+             return
+         bs = forward_batch.batch_size
+         metadata = self.draft_extend_metadata[bs]
++        # In-graph capture/replay rewrites cu_seqlens_q on device; invalidate any
++        # cached host-side uniform-step marker.
++        self.draft_extend_metadata["cu_seqlens_q_uniform_step"] = None
+         mapping = self._in_graph_full_to_swa_index_mapping()
+         draft_extend_set_metadata(
+             cache_seqlens_int32=metadata.cache_seqlens_int32,
+@@ -2936,7 +2939,8 @@
+             metadata = self.draft_extend_metadata[bs]
+             metadata.cache_seqlens_int32.copy_(seq_lens)
+ 
+-            # Tight page-table bound when the CPU mirror is free.
++            # Static bound when seq_lens_cpu is None (sync-free overlap); used
++            # only by encoder_lens or the fallback slice path below.
+             metadata.max_seq_len_k = (
+                 seq_lens_cpu.max().item()
+                 if seq_lens_cpu is not None
+@@ -2947,46 +2951,115 @@
+             )
+ 
+             extend_seq_lens_tensor = getattr(spec_info, "extend_seq_lens_tensor", None)
+-            extend_seq_lens_cpu = getattr(spec_info, "extend_seq_lens_cpu", None)
+-            if extend_seq_lens_tensor is not None:
+-                extend_seq_lens = extend_seq_lens_tensor.to(torch.int32)
+-            elif extend_seq_lens_cpu is not None:
+-                extend_seq_lens = torch.as_tensor(
+-                    extend_seq_lens_cpu,
+-                    dtype=torch.int32,
+-                    device=device,
+-                )
++            extend_seq_lens_cpu_raw = getattr(spec_info, "extend_seq_lens_cpu", None)
++            if (
++                extend_seq_lens_cpu_raw is not None
++                and isinstance(extend_seq_lens_cpu_raw, torch.Tensor)
++                and extend_seq_lens_cpu_raw.device.type == "cpu"
++            ):
++                extend_seq_lens_cpu = extend_seq_lens_cpu_raw.tolist()
+             else:
+-                default_extend = spec_info.num_tokens_per_req
+-                extend_seq_lens = torch.full(
+-                    (bs,), default_extend, dtype=torch.int32, device=device
+-                )
+-                extend_seq_lens_cpu = [default_extend] * bs
+-
+-            if extend_seq_lens_cpu:
+-                metadata.max_seq_len_q = int(max(extend_seq_lens_cpu))
++                extend_seq_lens_cpu = extend_seq_lens_cpu_raw
++
++            uniform_extend: Optional[int] = None
++            if extend_seq_lens_cpu is not None and len(extend_seq_lens_cpu) == bs:
++                if bs == 0:
++                    uniform_extend = int(spec_info.num_tokens_per_req)
++                else:
++                    first_len = int(extend_seq_lens_cpu[0])
++                    if all(int(x) == first_len for x in extend_seq_lens_cpu):
++                        uniform_extend = first_len
++            elif extend_seq_lens_tensor is None and extend_seq_lens_cpu is None:
++                uniform_extend = int(spec_info.num_tokens_per_req)
++
++            if uniform_extend is not None:
++                metadata.max_seq_len_q = uniform_extend
++                if (
++                    self.draft_extend_metadata.get("cu_seqlens_q_uniform_step")
++                    != uniform_extend
++                ):
++                    # Update the shared backing buffer in place so every captured
++                    # metadata.cu_seqlens_q slice preserves its CG data_ptr().
++                    cu_q_buf = self.draft_extend_metadata["cu_seqlens_q"]
++                    if uniform_extend == 0:
++                        cu_q_buf.zero_()
++                    else:
++                        cu_q_buf.copy_(
++                            torch.arange(
++                                0,
++                                cu_q_buf.shape[0] * uniform_extend,
++                                step=uniform_extend,
++                                dtype=torch.int32,
++                                device=device,
++                            )
++                        )
++                    self.draft_extend_metadata["cu_seqlens_q_uniform_step"] = (
++                        uniform_extend
++                    )
+             else:
+-                metadata.max_seq_len_q = spec_info.num_tokens_per_req
+-
+-            metadata.cu_seqlens_q[1:].copy_(
+-                torch.cumsum(extend_seq_lens, dim=0, dtype=torch.int32)
+-            )
+-
+-            max_seq_pages = (
+-                metadata.max_seq_len_k + self.page_size - 1
+-            ) // self.page_size
+-            page_indices = self.req_to_token[
+-                req_pool_indices[:, None],
+-                self.draft_extend_metadata["strided_indices"][:max_seq_pages],
+-            ]
+-            if self.use_sliding_window_kv_pool and metadata.swa_page_table is not None:
+-                swa_page_indices = self.token_to_kv_pool.translate_loc_from_full_to_swa(
+-                    page_indices
+-                )
+-                metadata.swa_page_table[:, :max_seq_pages].copy_(
+-                    swa_page_indices // self.page_size
+-                )
+-            metadata.page_table[:, :max_seq_pages].copy_(page_indices // self.page_size)
++                if extend_seq_lens_tensor is not None:
++                    extend_seq_lens = extend_seq_lens_tensor.to(torch.int32)
++                elif extend_seq_lens_cpu is not None:
++                    extend_seq_lens = torch.as_tensor(
++                        extend_seq_lens_cpu,
++                        dtype=torch.int32,
++                        device=device,
++                    )
++                else:
++                    default_extend = spec_info.num_tokens_per_req
++                    extend_seq_lens = torch.full(
++                        (bs,), default_extend, dtype=torch.int32, device=device
++                    )
++                    extend_seq_lens_cpu = [default_extend] * bs
++
++                if extend_seq_lens_cpu is not None and len(extend_seq_lens_cpu) > 0:
++                    metadata.max_seq_len_q = int(max(extend_seq_lens_cpu))
++                else:
++                    metadata.max_seq_len_q = spec_info.num_tokens_per_req
++
++                self.draft_extend_metadata["cu_seqlens_q_uniform_step"] = None
++                metadata.cu_seqlens_q[1:].copy_(
++                    torch.cumsum(extend_seq_lens, dim=0, dtype=torch.int32)
++                )
++
++            has_swa = (
++                self.use_sliding_window_kv_pool and metadata.swa_page_table is not None
++            )
++            full_to_swa = (
++                self._in_graph_full_to_swa_index_mapping() if has_swa else None
++            )
++            if (not has_swa or full_to_swa is not None) and (4096 % self.page_size == 0):
++                # On-device page-table builder: 0 temp allocations and touches
++                # only active cache_seqlens pages even when seq_lens_cpu is None.
++                build_trtllm_mha_page_table(
++                    req_to_token=self.req_to_token,
++                    req_pool_indices=req_pool_indices,
++                    cache_seqlens=metadata.cache_seqlens_int32,
++                    page_table=metadata.page_table,
++                    page_size=self.page_size,
++                    swa_page_table=metadata.swa_page_table if has_swa else None,
++                    full_to_swa=full_to_swa,
++                )
++            else:
++                max_seq_pages = (
++                    metadata.max_seq_len_k + self.page_size - 1
++                ) // self.page_size
++                page_indices = self.req_to_token[
++                    req_pool_indices[:, None],
++                    self.draft_extend_metadata["strided_indices"][:max_seq_pages],
++                ]
++                if has_swa:
++                    swa_page_indices = (
++                        self.token_to_kv_pool.translate_loc_from_full_to_swa(
++                            page_indices
++                        )
++                    )
++                    metadata.swa_page_table[:, :max_seq_pages].copy_(
++                        swa_page_indices // self.page_size
++                    )
++                metadata.page_table[:, :max_seq_pages].copy_(
++                    page_indices // self.page_size
++                )
+ 
+         else:
+             raise ValueError(
+--- a/python/sglang/srt/speculative/eagle_worker_v2.py
++++ b/python/sglang/srt/speculative/eagle_worker_v2.py
+@@ -107,6 +107,7 @@
+     is_hip,
+     is_musa,
+     is_npu,
++    is_pin_memory_available,
+     is_xpu,
+     log_info_on_rank0,
+ )
+@@ -743,15 +744,67 @@
+         if not batch.forward_mode.is_idle():
+             # Chunked-prefill-aware tail tokens (see PR #26329).
+             tail_tokens = _eagle_prefill_tail_tokens(batch, next_token_ids)
+-            new_input_ids = torch.empty_like(batch.input_ids)
+-            pt = 0
+-            for i, extend_len in enumerate(batch.extend_lens):
+-                input_ids = batch.input_ids[pt : pt + extend_len]
+-                new_input_ids[pt : pt + extend_len].copy_(
+-                    torch.cat((input_ids[1:], tail_tokens[i].reshape(1)))
+-                )
+-                pt += extend_len
+-            assert pt == batch.input_ids.numel()
++            input_ids = batch.input_ids
++            total_tokens = input_ids.numel()
++            new_input_ids = torch.empty_like(input_ids)
++            device = input_ids.device
++            extend_lens = batch.extend_lens
++            if isinstance(extend_lens, torch.Tensor):
++                bs = extend_lens.numel()
++                if bs == 0:
++                    assert total_tokens == 0
++                else:
++                    tail_src = tail_tokens[:bs].reshape(bs)
++                    if tail_src.dtype != input_ids.dtype or tail_src.device != device:
++                        tail_src = tail_src.to(dtype=input_ids.dtype, device=device)
++                    if total_tokens > 1:
++                        new_input_ids[:-1].copy_(input_ids[1:])
++                    if bs == 1:
++                        if total_tokens > 0:
++                            new_input_ids[-1:].copy_(tail_src)
++                    else:
++                        ext_dev = (
++                            extend_lens
++                            if extend_lens.device == device
++                            else extend_lens.to(device=device, non_blocking=True)
++                        )
++                        tail_pos = torch.cumsum(ext_dev, dim=0, dtype=torch.int64) - 1
++                        new_input_ids.index_copy_(0, tail_pos, tail_src)
++            else:
++                pt = 0
++                tail_pos_list = []
++                all_ones = True
++                for extend_len in extend_lens:
++                    ext = int(extend_len)
++                    pt += ext
++                    if ext != 1:
++                        all_ones = False
++                    tail_pos_list.append(pt - 1)
++                assert pt == total_tokens
++                bs = len(tail_pos_list)
++                if total_tokens > 0 and bs > 0:
++                    tail_src = tail_tokens[:bs].reshape(bs)
++                    if tail_src.dtype != input_ids.dtype or tail_src.device != device:
++                        tail_src = tail_src.to(dtype=input_ids.dtype, device=device)
++                    if all_ones:
++                        new_input_ids.copy_(tail_src)
++                    else:
++                        if total_tokens > 1:
++                            new_input_ids[:-1].copy_(input_ids[1:])
++                        if bs == 1:
++                            new_input_ids[-1:].copy_(tail_src)
++                        else:
++                            if device.type == "cpu":
++                                tail_pos = torch.tensor(
++                                    tail_pos_list, dtype=torch.int64, device=device
++                                )
++                            else:
++                                tail_pos = torch.tensor(
++                                    tail_pos_list,
++                                    dtype=torch.int64,
++                                    pin_memory=is_pin_memory_available(device),
++                                ).to(device=device, non_blocking=True)
++                            new_input_ids.index_copy_(0, tail_pos, tail_src)
+             batch.input_ids = new_input_ids
+ 
+         # Draft-extend spec_info for the extend forward; carries only

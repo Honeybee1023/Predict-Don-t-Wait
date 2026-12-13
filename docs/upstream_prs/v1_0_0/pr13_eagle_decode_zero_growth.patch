@@ -1,0 +1,71 @@
+--- a/srt/mem_cache/allocation.py
++++ b/srt/mem_cache/allocation.py
+@@ -831,6 +831,19 @@
+ )
+ 
+ 
++def check_spec_decode_row_width(req_to_token_pool: ReqToTokenPool, max_nxt_kv_len: int) -> None:
++    # Nothing clamps the write below to the row: an allocation past it lands in
++    # the next request's row.
++    row_width = req_to_token_pool.req_to_token.shape[1]
++    if max_nxt_kv_len > row_width:
++        raise RuntimeError(
++            f"Speculative decode allocation ({max_nxt_kv_len}) exceeds the "
++            f"req_to_token row width ({row_width}); the row headroom "
++            "(get_req_to_token_headroom) must cover the decode reserve "
++            "(get_decode_reserve) and its page rounding."
++        )
++
++
+ def alloc_for_spec_decode(
+     tree_cache: BasePrefixCache,
+     req_to_token_pool: ReqToTokenPool,
+@@ -844,18 +857,8 @@
+     num_needed_tokens: int,
+     batch: Optional[ScheduleBatch] = None,
+ ) -> None:
+-    # Nothing clamps the write below to the row: an allocation past it lands in
+-    # the next request's row.
+     nxt_kv_lens_list = nxt_kv_lens_cpu.tolist()
+-    row_width = req_to_token_pool.req_to_token.shape[1]
+-    max_nxt_kv_len = max(nxt_kv_lens_list, default=0)
+-    if max_nxt_kv_len > row_width:
+-        raise RuntimeError(
+-            f"Speculative decode allocation ({max_nxt_kv_len}) exceeds the "
+-            f"req_to_token row width ({row_width}); the row headroom "
+-            "(get_req_to_token_headroom) must cover the decode reserve "
+-            "(get_decode_reserve) and its page rounding."
+-        )
++    check_spec_decode_row_width(req_to_token_pool, max(nxt_kv_lens_list, default=0))
+ 
+     if num_needed_tokens > 0:
+         if tree_cache.token_to_kv_pool_allocator.page_size == 1:
+--- a/srt/speculative/eagle_utils.py
++++ b/srt/speculative/eagle_utils.py
+@@ -26,7 +26,10 @@
+     maybe_build_dsv4_verify_bundle,
+ )
+ from sglang.srt.layers.sampling_renorm import top_k_renorm_prob, top_p_renorm_prob
+-from sglang.srt.mem_cache.allocation import alloc_for_spec_decode
++from sglang.srt.mem_cache.allocation import (
++    alloc_for_spec_decode,
++    check_spec_decode_row_width,
++)
+ from sglang.srt.mem_cache.allocation_sizing import decode_alloc_lens
+ from sglang.srt.runtime_context import get_spec
+ from sglang.srt.speculative.sharded_verify import (
+@@ -1338,6 +1341,14 @@
+     for r in batch.reqs:
+         r.decode_batch_idx += 1
+ 
++    if num_needed_tokens == 0 and cur_kv_lens:
++        # Every next length already equals the allocation recorded on its request.
++        max_allocated = max(cur_kv_lens)
++        if batch.seq_lens_cpu is None:
++            batch.max_seq_len_host = max_allocated
++        check_spec_decode_row_width(batch.req_to_token_pool, max_allocated)
++        return
++
+     cur_kv_lens_cpu = torch.tensor(cur_kv_lens, dtype=torch.int32, device="cpu")
+     nxt_kv_lens_cpu = torch.tensor(nxt_kv_lens, dtype=torch.int32, device="cpu")
+ 

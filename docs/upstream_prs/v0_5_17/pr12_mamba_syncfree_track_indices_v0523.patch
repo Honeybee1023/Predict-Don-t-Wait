@@ -1,0 +1,558 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #12: Sync-Free Mamba/GDN/KDA EXTEND Track-Index Construction
+#
+# Motivation:
+#   On every EXTEND / MIXED forward with `--mamba-radix-cache-v2`
+#   (`extra_buffer` or `extra_buffer_lazy`), SGLang 0.5.23 incurs 10 + B
+#   blocking host-GPU synchronizations (14 + B with FlashInfer GDN prefill)
+#   before the first linear-attention kernel can launch:
+#     1. `schedule_batch.py:2573` (`_mamba_radix_cache_v2_req_prepare_for_extend`):
+#        `req.mamba_ping_pong_track_buffer[req.mamba_next_track_idx].item()`
+#        performs B blocking D2H syncs (1 per request; ping-pong buffers live on
+#        CUDA).
+#     2. `hybrid_linear_attn_backend.py:104-107` (`_forward_metadata`):
+#        `bool(forward_batch.mamba_track_mask.any())` forces a D2H sync on every
+#        forward (including decode and verify).
+#     3. `hybrid_linear_attn_backend.py:303` (`_init_track_conv_indices`):
+#        CUDA boolean-mask indexing `start_indices[forward_batch.mamba_track_mask]`
+#        calls `at::nonzero_cuda` -> `cudaStreamSynchronize()`.
+#     4. `hybrid_linear_attn_backend.py:321-326` (`_init_track_ssm_indices`):
+#        6 consecutive blocking `.cpu()` D2H transfers (`mamba_track_mask`,
+#        `extend_seq_lens`, `mamba_track_indices`, `mamba_cache_indices`,
+#        `mamba_track_seqlens`, `extend_prefix_lens`).
+#     5. `gdn_backend.py:363`, `kda_backend.py:399`, `mamba2_metadata.py:282`:
+#        `forward_batch.mamba_track_mask.nonzero(as_tuple=True)[0]` forces another
+#        `at::nonzero_cuda` sync per forward.
+#     6. `gdn_flashinfer.py:54-58` (`maybe_build_flashinfer_checkpoint_plan`):
+#        4 additional blocking `.to(device="cpu")` D2H syncs.
+#
+# Fix & Safety Invariants:
+#   - Keep the 0-D device tensor in `_MambaRadixCacheV2TrackEntry.track_index`
+#     and stack on device (`torch.stack`), eliminating all B `.item()` syncs.
+#   - Preserve the host lists `mamba_track_mask_cpu` and
+#     `mamba_track_seqlens_cpu` that `ScheduleBatch.prepare_for_extend` already
+#     builds on CPU (and `mamba_track_mask_cpu` in `prepare_for_decode`),
+#     propagate them through `ForwardBatch`, `PrefillCudaGraphRunner`, DP
+#     padding, `filter_batch`, `merge_batch`, `copy`, and
+#     `prepare_mamba_track_for_verify`.
+#   - Compute `has_mamba_track_mask` + `mamba_track_mask_indices` on CPU with
+#     one pinned non-blocking H2D; reuse `mamba_track_mask_indices` in
+#     `_init_track_conv_indices`, `GDNAttnBackend`, `KDAAttnBackend`, and
+#     `Mamba2Metadata.prepare_mixed`.
+#   - Classify aligned vs unaligned tracked rows in `_init_track_ssm_indices` on
+#     CPU using `extend_seq_lens_cpu`, `extend_prefix_lens_cpu`,
+#     `mamba_track_mask_cpu`, and `mamba_track_seqlens_cpu`, transfer ONE packed
+#     pinned int64 tensor `[aligned_rows, unaligned_rows, h_src]` via
+#     `non_blocking=True`, and gather `mamba_cache_indices` /
+#     `forward_batch.mamba_track_indices` on GPU (preserving exact dtypes and
+#     `UnifiedHybridReqToTokenPool` virtual->physical translation).
+#   - Apply the same CPU-mirror + 1-packed-async-H2D pattern in FlashInfer
+#     GDN's `maybe_build_flashinfer_checkpoint_plan`.
+#   - Every site gracefully falls back to the upstream tensor path whenever CPU
+#     mirrors are absent or length-mismatched (e.g., synthetic tests, PCG
+#     capture). Zero sparse coupling, zero monkey-patches, 100% TP-deterministic.
+#
+# Apply to sgl-project/sglang repo root:
+#   git apply docs/upstream_prs/pr12_mamba_syncfree_track_indices_v0523.patch
+#   # or: patch --dry-run -p1 --fuzz=0 < docs/upstream_prs/pr12_mamba_syncfree_track_indices_v0523.patch
+# Apply to installed site-packages/:
+#   patch --dry-run -p2 --fuzz=0 < docs/upstream_prs/pr12_mamba_syncfree_track_indices_v0523.patch
+#
+--- a/python/sglang/srt/managers/schedule_batch.py
++++ b/python/sglang/srt/managers/schedule_batch.py
+@@ -1780,7 +1780,7 @@
+ 
+ class _MambaRadixCacheV2TrackEntry(NamedTuple):
+     track_mask: bool
+-    track_index: int
++    track_index: Union[int, torch.Tensor]
+     track_seqlen: int
+ 
+ 
+@@ -2014,6 +2014,10 @@
+     mamba_track_indices: torch.Tensor = None  # shape: [b], int64
+     mamba_track_mask: torch.Tensor = None  # shape: [b], bool
+     mamba_track_seqlens: torch.Tensor = None  # shape: [b], int64
++    # Host-side mirrors of mamba_track_mask / mamba_track_seqlens to avoid D2H
++    # syncs during MambaAttnBackendBase._forward_metadata and _init_track_ssm_indices.
++    mamba_track_mask_cpu: Optional[List[bool]] = None  # shape: [b]
++    mamba_track_seqlens_cpu: Optional[List[int]] = None  # shape: [b]
+     # Lazy + spec: this iteration's per-req scatter positions
+     # (see mamba_lazy_spec_prepare).
+     mamba_lazy_spec_track_positions_cpu: Optional[List[int]] = None  # shape: [b]
+@@ -2338,7 +2342,7 @@
+         extend_input_logprob_token_ids = []
+         multimodal_inputs = []
+         mamba_track_mask_cpu = []
+-        mamba_track_indices_cpu = []
++        mamba_track_indices_list = []
+         mamba_track_seqlens_cpu = []
+ 
+         for i, (req, seq_len, pre_len) in enumerate(zip(reqs, seq_lens, prefix_lens)):
+@@ -2419,7 +2423,7 @@
+             if server_args.enable_mamba_extra_buffer():
+                 track_entry = self._mamba_radix_cache_v2_req_prepare_for_extend(req)
+                 mamba_track_mask_cpu.append(track_entry.track_mask)
+-                mamba_track_indices_cpu.append(track_entry.track_index)
++                mamba_track_indices_list.append(track_entry.track_index)
+                 mamba_track_seqlens_cpu.append(track_entry.track_seqlen)
+ 
+             if self.return_logprob:
+@@ -2522,21 +2526,35 @@
+         self.extend_input_logprob_token_ids = extend_input_logprob_token_ids
+ 
+         if server_args.enable_mamba_extra_buffer():
+-            self.mamba_track_indices = torch.tensor(
+-                mamba_track_indices_cpu,
+-                dtype=torch.int64,
+-                device=self.device,
+-            )
++            pin_mem = is_pin_memory_available(self.device)
++            if not mamba_track_indices_list:
++                self.mamba_track_indices = torch.empty(
++                    (0,), dtype=torch.int64, device=self.device
++                )
++            elif isinstance(mamba_track_indices_list[0], torch.Tensor):
++                self.mamba_track_indices = torch.stack(mamba_track_indices_list).to(
++                    device=self.device,
++                    dtype=torch.int64,
++                    non_blocking=True,
++                )
++            else:
++                self.mamba_track_indices = torch.tensor(
++                    mamba_track_indices_list,
++                    dtype=torch.int64,
++                    pin_memory=pin_mem,
++                ).to(self.device, non_blocking=True)
++            self.mamba_track_mask_cpu = mamba_track_mask_cpu
++            self.mamba_track_seqlens_cpu = mamba_track_seqlens_cpu
+             self.mamba_track_mask = torch.tensor(
+                 mamba_track_mask_cpu,
+                 dtype=torch.bool,
+-                device=self.device,
+-            )
++                pin_memory=pin_mem,
++            ).to(self.device, non_blocking=True)
+             self.mamba_track_seqlens = torch.tensor(
+                 mamba_track_seqlens_cpu,
+                 dtype=torch.int64,
+-                device=self.device,
+-            )
++                pin_memory=pin_mem,
++            ).to(self.device, non_blocking=True)
+ 
+         # Collect mamba init info for deferred ops on forward stream
+         if any(req.mamba_pool_idx is not None for req in reqs):
+@@ -2570,7 +2588,9 @@
+             return i + 1
+ 
+         mask = req.extend_range.length >= mamba_cache_chunk_size
+-        track_index = req.mamba_ping_pong_track_buffer[req.mamba_next_track_idx].item()
++        # Keep the 0-D device tensor to avoid a per-request .item() D2H sync;
++        # prepare_for_extend stacks them on device via torch.stack.
++        track_index = req.mamba_ping_pong_track_buffer[req.mamba_next_track_idx]
+         mamba_track_seqlen = -1
+         if mask:
+             # mamba_track_seqlen is used to calculate the indices to track in
+@@ -3011,11 +3031,14 @@
+                     self.mamba_lazy_prealloc_at_boundary(mamba_track_interval)
+                 set_mamba_track_indices_from_reqs(self)
+ 
+-            # async H2D
++            # async H2D + host mirror for sync-free has_mamba_track_mask
++            mamba_track_mask_cpu_tensor = self.seq_lens_cpu % mamba_track_interval == 0
++            self.mamba_track_mask_cpu = mamba_track_mask_cpu_tensor.tolist()
++            self.mamba_track_seqlens_cpu = None
+             self.mamba_track_mask = (
+-                (self.seq_lens_cpu % mamba_track_interval == 0)
+-                .pin_memory()
+-                .to(device=self.device, non_blocking=True)
++                mamba_track_mask_cpu_tensor.pin_memory().to(
++                    device=self.device, non_blocking=True
++                )
+             )
+ 
+     def filter_batch(
+@@ -3077,6 +3100,8 @@
+         self.mamba_track_indices = None
+         self.mamba_track_mask = None
+         self.mamba_track_seqlens = None
++        self.mamba_track_mask_cpu = None
++        self.mamba_track_seqlens_cpu = None
+         self.mamba_lazy_spec_track_positions_cpu = None
+         self.mamba_cow_src_indices = None
+         self.mamba_cow_dst_indices = None
+@@ -3137,6 +3162,8 @@
+         self.mamba_track_indices = None
+         self.mamba_track_mask = None
+         self.mamba_track_seqlens = None
++        self.mamba_track_mask_cpu = None
++        self.mamba_track_seqlens_cpu = None
+         self.mamba_lazy_spec_track_positions_cpu = None
+         if self.return_logprob and other.return_logprob:
+             self.top_logprobs_nums = self.top_logprobs_nums + other.top_logprobs_nums
+@@ -3195,6 +3222,8 @@
+             mamba_track_indices=self.mamba_track_indices,
+             mamba_track_mask=self.mamba_track_mask,
+             mamba_track_seqlens=self.mamba_track_seqlens,
++            mamba_track_mask_cpu=self.mamba_track_mask_cpu,
++            mamba_track_seqlens_cpu=self.mamba_track_seqlens_cpu,
+             mamba_lazy_spec_track_positions_cpu=self.mamba_lazy_spec_track_positions_cpu,
+             dp_cooperation_info=self.dp_cooperation_info,
+             prefill_stats=self.prefill_stats,
+--- a/python/sglang/srt/model_executor/forward_batch_info.py
++++ b/python/sglang/srt/model_executor/forward_batch_info.py
+@@ -444,6 +444,9 @@
+     mamba_track_mask: Optional[torch.Tensor] = None  # shape: [b], bool
+     # The seqlens to track mamba state if masked, prefill only.
+     mamba_track_seqlens: Optional[torch.Tensor] = None  # shape: [b], int64
++    # Host-side mirrors of mamba_track_mask / mamba_track_seqlens (sync-free tracking).
++    mamba_track_mask_cpu: Optional[List[bool]] = None  # shape: [b]
++    mamba_track_seqlens_cpu: Optional[List[int]] = None  # shape: [b]
+     # Deferred mamba init ops: COW pairs and clear indices (performed on forward stream)
+     mamba_cow_src_indices: Optional[torch.Tensor] = None
+     mamba_cow_dst_indices: Optional[torch.Tensor] = None
+@@ -774,6 +777,8 @@
+             mamba_track_indices=batch.mamba_track_indices,
+             mamba_track_mask=batch.mamba_track_mask,
+             mamba_track_seqlens=batch.mamba_track_seqlens,
++            mamba_track_mask_cpu=batch.mamba_track_mask_cpu,
++            mamba_track_seqlens_cpu=batch.mamba_track_seqlens_cpu,
+             mamba_cow_src_indices=batch.mamba_cow_src_indices,
+             mamba_cow_dst_indices=batch.mamba_cow_dst_indices,
+             mamba_clear_indices=batch.mamba_clear_indices,
+@@ -1466,10 +1471,21 @@
+             )
+         if self.mamba_track_mask is not None:
+             self.mamba_track_mask = self._pad_tensor_to_size(self.mamba_track_mask, bs)
++        if self.mamba_track_mask_cpu is not None and len(self.mamba_track_mask_cpu) < bs:
++            self.mamba_track_mask_cpu = list(self.mamba_track_mask_cpu) + [False] * (
++                bs - len(self.mamba_track_mask_cpu)
++            )
+         if self.mamba_track_seqlens is not None:
+             self.mamba_track_seqlens = self._pad_tensor_to_size(
+                 self.mamba_track_seqlens, bs
+             )
++        if (
++            self.mamba_track_seqlens_cpu is not None
++            and len(self.mamba_track_seqlens_cpu) < bs
++        ):
++            self.mamba_track_seqlens_cpu = list(self.mamba_track_seqlens_cpu) + [0] * (
++                bs - len(self.mamba_track_seqlens_cpu)
++            )
+ 
+         if self.mrope_positions is not None:
+             self.mrope_positions = torch.cat(
+--- a/python/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py
++++ b/python/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py
+@@ -1495,6 +1495,8 @@
+             mamba_track_indices=mamba_track_indices,
+             mamba_track_mask=mamba_track_mask,
+             mamba_track_seqlens=mamba_track_seqlens,
++            mamba_track_mask_cpu=forward_batch.mamba_track_mask_cpu,
++            mamba_track_seqlens_cpu=forward_batch.mamba_track_seqlens_cpu,
+             encoder_lens=forward_batch.encoder_lens,
+             return_logprob=(
+                 forward_batch.return_logprob
+--- a/python/sglang/srt/speculative/spec_utils.py
++++ b/python/sglang/srt/speculative/spec_utils.py
+@@ -776,6 +776,8 @@
+     set_mamba_track_indices_from_reqs(batch, track_positions)
+     batch.mamba_track_mask = None
+     batch.mamba_track_seqlens = None
++    batch.mamba_track_mask_cpu = None
++    batch.mamba_track_seqlens_cpu = None
+ 
+ 
+ def _verify_commit_step_indices(
+--- a/python/sglang/srt/layers/attention/hybrid_linear_attn_backend.py
++++ b/python/sglang/srt/layers/attention/hybrid_linear_attn_backend.py
+@@ -28,6 +28,7 @@
+ from sglang.srt.runtime_context import get_exec, get_memory, get_server_args
+ from sglang.srt.speculative.eagle_info import EagleDraftInput, EagleVerifyInput
+ from sglang.srt.speculative.spec_info import SpecInput
++from sglang.srt.utils.common import is_pin_memory_available
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.layers.attention.verify_mask import VerifyMask
+@@ -100,11 +101,26 @@
+             forward_batch.mamba_track_indices = self._translate_mamba_indices(
+                 forward_batch.mamba_track_indices
+             )
+-        # Resolve the tracked-row selection once per forward
+-        has_mamba_track_mask = bool(
+-            forward_batch.mamba_track_mask is not None
+-            and forward_batch.mamba_track_mask.any()
+-        )
++        # Resolve the tracked-row selection once per forward without a D2H sync
++        # when the host-side mirror from ScheduleBatch is available.
++        mamba_track_mask_indices = None
++        mask_cpu = forward_batch.mamba_track_mask_cpu
++        if forward_batch.mamba_track_mask is None:
++            has_mamba_track_mask = False
++        elif (
++            mask_cpu is not None
++            and len(mask_cpu) == forward_batch.mamba_track_mask.shape[0]
++        ):
++            tracked_rows = [i for i, flag in enumerate(mask_cpu) if flag]
++            has_mamba_track_mask = len(tracked_rows) > 0
++            if has_mamba_track_mask:
++                mamba_track_mask_indices = torch.tensor(
++                    tracked_rows,
++                    dtype=torch.int64,
++                    pin_memory=is_pin_memory_available(self.device),
++                ).to(self.device, non_blocking=True)
++        else:
++            has_mamba_track_mask = bool(forward_batch.mamba_track_mask.any())
+         _real_bs = forward_batch._original_batch_size
+         if _real_bs is not None and _real_bs < mamba_cache_indices.shape[0]:
+             mamba_cache_indices = mamba_cache_indices.clone()
+@@ -211,7 +227,9 @@
+                 )
+                 if has_mamba_track_mask:
+                     track_conv_indices = self._init_track_conv_indices(
+-                        query_start_loc, forward_batch
++                        query_start_loc,
++                        forward_batch,
++                        mamba_track_mask_indices=mamba_track_mask_indices,
+                     )
+ 
+                     (
+@@ -238,6 +256,7 @@
+             track_ssm_final_src=track_ssm_final_src,
+             track_ssm_final_dst=track_ssm_final_dst,
+             has_mamba_track_mask=has_mamba_track_mask,
++            mamba_track_mask_indices=mamba_track_mask_indices,
+             replayssm_write_pos=replayssm_write_pos,
+             replayssm_force_flush=replayssm_force_flush,
+         )
+@@ -288,7 +307,10 @@
+         )
+ 
+     def _init_track_conv_indices(
+-        self, query_start_loc: torch.Tensor, forward_batch: ForwardBatch
++        self,
++        query_start_loc: torch.Tensor,
++        forward_batch: ForwardBatch,
++        mamba_track_mask_indices: Optional[torch.Tensor] = None,
+     ):
+         """Flattened input positions of conv states to track during extend (up to
+         the last complete chunk boundary, mamba_track_mask rows only)."""
+@@ -300,7 +322,10 @@
+         mamba_cache_chunk_size = get_server_args().mamba_cache_chunk_size
+         aligned_len = (lens_to_track // mamba_cache_chunk_size) * mamba_cache_chunk_size
+         start_indices = query_start_loc[:-1] + aligned_len - conv_state_len
+-        start_indices = start_indices[forward_batch.mamba_track_mask]
++        if mamba_track_mask_indices is not None:
++            start_indices = start_indices[mamba_track_mask_indices]
++        else:
++            start_indices = start_indices[forward_batch.mamba_track_mask]
+ 
+         indices = start_indices.unsqueeze(-1) + torch.arange(
+             conv_state_len,
+@@ -317,7 +342,92 @@
+         cache last_recurrent_state, unaligned cache intermediate `h` at the last
+         chunk boundary."""
+         mamba_cache_chunk_size = get_server_args().mamba_cache_chunk_size
+-        # CPU to avoid kernel launches for the masking ops
++        extend_seq_lens_cpu = forward_batch.extend_seq_lens_cpu
++        prefix_lens_cpu = forward_batch.extend_prefix_lens_cpu
++        mask_cpu = forward_batch.mamba_track_mask_cpu
++        track_seqlens_cpu = forward_batch.mamba_track_seqlens_cpu
++        bs = forward_batch.extend_seq_lens.shape[0]
++
++        if (
++            extend_seq_lens_cpu is not None
++            and prefix_lens_cpu is not None
++            and mask_cpu is not None
++            and track_seqlens_cpu is not None
++            and len(extend_seq_lens_cpu) == bs
++            and len(prefix_lens_cpu) == bs
++            and len(mask_cpu) == bs
++            and len(track_seqlens_cpu) == bs
++        ):
++            is_mamba2 = isinstance(self, Mamba2AttnBackend)
++            aligned_rows: list[int] = []
++            unaligned_rows: list[int] = []
++            h_src_vals: list[int] = []
++            offset = 0
++            for row, (seq_len, prefix_len, tracked, track_seqlen) in enumerate(
++                zip(extend_seq_lens_cpu, prefix_lens_cpu, mask_cpu, track_seqlens_cpu)
++            ):
++                seq_len_i = int(seq_len)
++                if tracked:
++                    lens_to_track = int(track_seqlen) - int(prefix_len)
++                    if lens_to_track % mamba_cache_chunk_size == 0:
++                        aligned_rows.append(row)
++                    else:
++                        unaligned_rows.append(row)
++                        h_src_vals.append(
++                            offset + (lens_to_track // mamba_cache_chunk_size)
++                        )
++                if is_mamba2:
++                    offset += seq_len_i // mamba_cache_chunk_size
++                else:
++                    offset += (seq_len_i - 1) // mamba_cache_chunk_size + 1
++
++            h_src_dtype = torch.promote_types(
++                forward_batch.extend_seq_lens.dtype,
++                torch.promote_types(
++                    forward_batch.mamba_track_seqlens.dtype,
++                    forward_batch.extend_prefix_lens.dtype,
++                ),
++            )
++            n_aligned = len(aligned_rows)
++            n_unaligned = len(unaligned_rows)
++            packed = aligned_rows + unaligned_rows + h_src_vals
++            if not packed:
++                empty_h_src = torch.empty((0,), dtype=h_src_dtype, device=self.device)
++                empty_dst = torch.empty(
++                    (0,),
++                    dtype=forward_batch.mamba_track_indices.dtype,
++                    device=self.device,
++                )
++                empty_final_src = torch.empty(
++                    (0,), dtype=mamba_cache_indices.dtype, device=self.device
++                )
++                return empty_h_src, empty_dst, empty_final_src, empty_dst
++
++            packed_gpu = torch.tensor(
++                packed,
++                dtype=torch.int64,
++                pin_memory=is_pin_memory_available(self.device),
++            ).to(self.device, non_blocking=True)
++            aligned_rows_gpu = packed_gpu[:n_aligned]
++            unaligned_rows_gpu = packed_gpu[n_aligned : n_aligned + n_unaligned]
++            track_ssm_h_src = packed_gpu[n_aligned + n_unaligned :]
++            if track_ssm_h_src.dtype != h_src_dtype:
++                track_ssm_h_src = track_ssm_h_src.to(h_src_dtype)
++
++            # Gather on device so virtual->physical slot translation
++            # (UnifiedHybridReqToTokenPool) and exact dtypes are preserved
++            # without any D2H sync or boolean-mask nonzero sync.
++            track_ssm_final_src = mamba_cache_indices[aligned_rows_gpu]
++            track_ssm_final_dst = forward_batch.mamba_track_indices[aligned_rows_gpu]
++            track_ssm_h_dst = forward_batch.mamba_track_indices[unaligned_rows_gpu]
++            return (
++                track_ssm_h_src,
++                track_ssm_h_dst,
++                track_ssm_final_src,
++                track_ssm_final_dst,
++            )
++
++        # Fallback when host-side mirrors are unavailable (e.g. synthetic batches)
+         mamba_track_mask = forward_batch.mamba_track_mask.cpu()
+         extend_seq_lens = forward_batch.extend_seq_lens.cpu()
+         mamba_track_indices = forward_batch.mamba_track_indices.cpu()
+--- a/python/sglang/srt/layers/attention/linear/gdn_backend.py
++++ b/python/sglang/srt/layers/attention/linear/gdn_backend.py
+@@ -359,9 +359,10 @@
+     def init_forward_metadata(self, forward_batch: ForwardBatch):
+         super().init_forward_metadata(forward_batch)
+         if self.forward_metadata.has_mamba_track_mask:
+-            self.forward_metadata.mamba_track_mask_indices = (
+-                forward_batch.mamba_track_mask.nonzero(as_tuple=True)[0]
+-            )
++            if self.forward_metadata.mamba_track_mask_indices is None:
++                self.forward_metadata.mamba_track_mask_indices = (
++                    forward_batch.mamba_track_mask.nonzero(as_tuple=True)[0]
++                )
+             self.forward_metadata.conv_states_mask_indices = (
+                 forward_batch.mamba_track_indices[
+                     self.forward_metadata.mamba_track_mask_indices
+--- a/python/sglang/srt/layers/attention/linear/kda_backend.py
++++ b/python/sglang/srt/layers/attention/linear/kda_backend.py
+@@ -395,9 +395,10 @@
+     def init_forward_metadata(self, forward_batch: ForwardBatch):
+         super().init_forward_metadata(forward_batch)
+         if self.forward_metadata.has_mamba_track_mask:
+-            self.forward_metadata.mamba_track_mask_indices = (
+-                forward_batch.mamba_track_mask.nonzero(as_tuple=True)[0]
+-            )
++            if self.forward_metadata.mamba_track_mask_indices is None:
++                self.forward_metadata.mamba_track_mask_indices = (
++                    forward_batch.mamba_track_mask.nonzero(as_tuple=True)[0]
++                )
+             self.forward_metadata.conv_states_mask_indices = (
+                 forward_batch.mamba_track_indices[
+                     self.forward_metadata.mamba_track_mask_indices
+--- a/python/sglang/srt/layers/attention/mamba/mamba2_metadata.py
++++ b/python/sglang/srt/layers/attention/mamba/mamba2_metadata.py
+@@ -279,9 +279,11 @@
+         mamba_track_mask_indices = None
+         conv_states_mask_indices = None
+         if forward_metadata.has_mamba_track_mask:
+-            mamba_track_mask_indices = forward_batch.mamba_track_mask.nonzero(
+-                as_tuple=True
+-            )[0]
++            mamba_track_mask_indices = forward_metadata.mamba_track_mask_indices
++            if mamba_track_mask_indices is None:
++                mamba_track_mask_indices = forward_batch.mamba_track_mask.nonzero(
++                    as_tuple=True
++                )[0]
+             conv_states_mask_indices = forward_batch.mamba_track_indices[
+                 mamba_track_mask_indices
+             ]
+--- a/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py
++++ b/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py
+@@ -21,6 +21,7 @@
+ )
+ from sglang.srt.runtime_context import get_server_args
+ from sglang.srt.utils import is_cuda
++from sglang.srt.utils.common import is_pin_memory_available
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.layers.attention.mamba.mamba2_metadata import ForwardMetadata
+@@ -51,6 +52,52 @@
+         return
+ 
+     checkpoint_every_n_tokens = get_server_args().mamba_cache_chunk_size
++    extend_seq_lens_cpu = forward_batch.extend_seq_lens_cpu
++    prefix_lens_cpu = forward_batch.extend_prefix_lens_cpu
++    mask_cpu = forward_batch.mamba_track_mask_cpu
++    track_seqlens_cpu = forward_batch.mamba_track_seqlens_cpu
++    bs = forward_batch.extend_seq_lens.shape[0]
++    if (
++        extend_seq_lens_cpu is not None
++        and prefix_lens_cpu is not None
++        and mask_cpu is not None
++        and track_seqlens_cpu is not None
++        and len(extend_seq_lens_cpu) == bs
++        and len(prefix_lens_cpu) == bs
++        and len(mask_cpu) == bs
++        and len(track_seqlens_cpu) == bs
++    ):
++        checkpoint_cu_starts_list = [0]
++        track_checkpoint_src_list = []
++        running = 0
++        for seq_len, prefix_len, tracked, track_seqlen in zip(
++            extend_seq_lens_cpu, prefix_lens_cpu, mask_cpu, track_seqlens_cpu
++        ):
++            if tracked:
++                rel_len = int(track_seqlen) - int(prefix_len)
++                if rel_len % checkpoint_every_n_tokens != 0:
++                    src_idx = running + (rel_len // checkpoint_every_n_tokens - 1)
++                    if src_idx < 0:
++                        raise ValueError(
++                            "Tracked GDN state precedes the first FlashInfer checkpoint."
++                        )
++                    track_checkpoint_src_list.append(src_idx)
++            running += int(seq_len) // checkpoint_every_n_tokens
++            checkpoint_cu_starts_list.append(running)
++
++        n_src = len(track_checkpoint_src_list)
++        assert n_src == forward_metadata.track_ssm_h_dst.numel()
++        packed = torch.tensor(
++            track_checkpoint_src_list + checkpoint_cu_starts_list,
++            dtype=torch.int64,
++            pin_memory=is_pin_memory_available(device),
++        ).to(device, non_blocking=True)
++        forward_metadata.track_ssm_h_src = packed[:n_src]
++        forward_metadata.state_checkpoint_cu_starts = packed[n_src:]
++        forward_metadata.num_state_checkpoints = running
++        forward_metadata.state_checkpoint_every_n_tokens = checkpoint_every_n_tokens
++        return
++
+     extend_seq_lens = forward_batch.extend_seq_lens.to(device="cpu", dtype=torch.int64)
+     track_mask = forward_batch.mamba_track_mask.to(device="cpu", dtype=torch.bool)
+     relative_track_lens = forward_batch.mamba_track_seqlens.to(

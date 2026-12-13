@@ -1,0 +1,15 @@
+{
+ "version": "v2",
+ "seed": 20261118,
+ "n": 160,
+ "length": 131072,
+ "items_sha256": "3b46bbc2284e131cb9d9beec49e0bc20249a4def63aa2343fbcfe5e01bcf297b",
+ "sources_sha256": {
+  "train-00000-of-00002.parquet": "76d3bb3048a7cc73c1958107c0c5872a00d7e7d00c105b81e92f6769e7822e68",
+  "train-00001-of-00002.parquet": "713661628434fbb19fff7392e2e321e4ed107e3c7c7784d0690946e5f722763f",
+  "validation-00000-of-00001.parquet": "c20b638ca82b21d04fe12e14ff417ad05153d4d215a65de54497fca4e972f7c6"
+ },
+ "paragraphs_available": 442680,
+ "paragraphs_used": 166205,
+ "tokenizer": "qwen3-4b"
+}

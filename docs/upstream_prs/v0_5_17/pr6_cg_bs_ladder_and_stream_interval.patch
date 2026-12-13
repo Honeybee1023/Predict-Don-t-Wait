@@ -1,0 +1,73 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #6: Close 32 -> 40 Speculative CUDA-Graph BS Ladder Gap & Skip Redundant
+#        Non-Streaming SGLANG_FORCE_STREAM_INTERVAL Detokenizer IPC Flushes
+# Motivation:
+#   1. In ServerArgs._generate_decode_cuda_graph_batch_sizes (speculative mode),
+#      range(10, 33, 2) + range(40, 65, 4) silently omits 34, 36, 38, creating an
+#      8-wide hole (32 -> 40) that pads bs=33..39 to bs=40 (+1.43 ms/step cliff on
+#      Qwen3.8-27B TP=4 EAGLE-3, 47,032 steps / 41.1 s wasted GPU wall on TB2.1).
+#   2. In _GenerationStreamAccumulator.accept, non-streaming (stream=False) requests
+#      unconditionally flush every SGLANG_FORCE_STREAM_INTERVAL (50) tokens even
+#      when no string/regex stop condition is configured, triggering ~312,767 wasted
+#      ZMQ IPC + detokenizer trips over 15.64M completion tokens.
+# Fixes:
+#   1. server_args.py: change range(10, 33, 2) + range(40, 65, 4) to
+#      range(10, 41, 2) + range(44, 65, 4) to include 34, 36, 38, 40 without duplicates.
+#   2. output_streamer.py & environ.py: skip intermediate non-streaming flushes
+#      unless stop_strs / stop_regex_strs are set (and guard interval > 0), while
+#      preserving stream=True, stop-string matching, and final/abort flushes.
+# Apply to sgl-project/sglang repo: git apply pr6_cg_bs_ladder_and_stream_interval.patch
+# Apply to installed site-packages/: patch -p2 < pr6_cg_bs_ladder_and_stream_interval.patch
+--- a/python/sglang/srt/server_args.py
++++ b/python/sglang/srt/server_args.py
+@@ -4954,8 +4954,8 @@
+             # Spec decoding case: less padding for smaller batch sizes
+             capture_bs = (
+                 list(range(1, 9, 1))
+-                + list(range(10, 33, 2))
+-                + list(range(40, 65, 4))
++                + list(range(10, 41, 2))
++                + list(range(44, 65, 4))
+                 + list(range(72, 257, 8))
+                 + list(range(272, max_bs + 1, 16))
+             )
+--- a/python/sglang/srt/managers/scheduler_components/output_streamer.py
++++ b/python/sglang/srt/managers/scheduler_components/output_streamer.py
+@@ -383,8 +383,18 @@
+                     # check_match_stop_str_prefix if  tail_str's suffix match stop_str prefix
+                     should_output &= not req.check_match_stop_str_prefix()
+             else:
++                # Non-streaming requests only need intermediate detokenizer flushes
++                # when string/regex stop conditions are configured; plain stream=False
++                # requests flush once upon req.finished() to avoid redundant IPC.
++                has_stop_strs = bool(
++                    req.sampling_params.stop_strs
++                    or getattr(req.sampling_params, "stop_regex_strs", None)
++                )
+                 should_output = (
+-                    len(req.output_ids) % self.default_force_stream_interval == 0
++                    has_stop_strs
++                    and self.default_force_stream_interval > 0
++                    and (len(req.output_ids) - req.send_token_offset)
++                    >= self.default_force_stream_interval
+                 )
+ 
+         if not should_output:
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -452,11 +452,10 @@
+     SGLANG_DISAGGREGATION_BOOTSTRAP_ENTRY_CLEANUP_INTERVAL = EnvInt(120)
+     # Decode batches between SWA out-of-window evictions.
+     SGLANG_SWA_EVICTION_INTERVAL = EnvInt(128)
+-    # For non-streaming requests, the scheduler still flushes intermediate
+-    # output batches to the tokenizer manager every N decoded tokens so that
+-    # `first_token_time`/TTFT can be recorded. Lower this (e.g. to 1) to get
+-    # an accurate TTFT for benchmarking; the upstream default of 50 trades
+-    # off some TTFT-metric accuracy for less IPC overhead.
++    # Periodic detokenizer flush cadence (in tokens) for non-streaming requests
++    # with string/regex stop conditions (`stop_strs` / `stop_regex_strs`). Plain
++    # `stream=False` requests without string stop conditions flush only upon
++    # completion. Set to 0 to disable intermediate non-streaming flushes.
+     SGLANG_FORCE_STREAM_INTERVAL = EnvInt(50)
+ 
+     # Test: pd-disaggregation

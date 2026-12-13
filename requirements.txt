@@ -1,0 +1,2 @@
+# Rebuilding the report's tables and figures from results/ needs only the standard library; matplotlib draws the figures.
+matplotlib>=3.8

@@ -1,0 +1,326 @@
+{
+ "arm_name": "hardened_535afdd_sparse_d128_s4_c32_64k",
+ "conc": 32,
+ "ctx_len": 65536,
+ "extra_env": {
+  "SGLANG_QWEN38_SPARSE_CKPT": "l4_d128_polished_45M_64k.pt",
+  "SGLANG_EAGLE_FAST_DRAFT_EXTEND": "1",
+  "SGLANG_EAGLE_STATIC_CHAIN_FASTPATH": "1",
+  "SGLANG_EAGLE_SYNCFREE_H2D": "1",
+  "SGLANG_EAGLE_ZEROALLOC_SAMPLE": "0",
+  "SGLANG_FASTPATH_DEEPGEMM_PDL": "1",
+  "SGLANG_FASTPATH_DRAFT_EXTEND_CG": "1",
+  "SGLANG_FASTPATH_FAST_GDN_FOLD": "0",
+  "SGLANG_FASTPATH_FP8_BF16_ROUND": "1",
+  "SGLANG_FASTPATH_FP8_NORM_CUTE": "0",
+  "SGLANG_FASTPATH_FP8_NORM_FUSION": "1",
+  "SGLANG_FASTPATH_FP8_NORM_MAX_M": "512",
+  "SGLANG_FASTPATH_FP8_QUANT_FUSION": "1",
+  "SGLANG_FASTPATH_GDN_EXTEND_FP8_NORM": "1",
+  "SGLANG_FASTPATH_GDN_FAST_BA": "1",
+  "SGLANG_FASTPATH_GDN_FAST_BA_OVERLAP": "0",
+  "SGLANG_FASTPATH_MTP_FP8_DRAFT": "layer_only",
+  "SGLANG_FASTPATH_PRUNE_DRAFT_EXTEND_LM_HEAD": "1",
+  "SGLANG_FASTPATH_SHARD_GREEDY_VERIFY": "1",
+  "SGLANG_FASTPATH_SHARD_MTP_FC": "1",
+  "SGLANG_FASTPATH_SHARD_MTP_LOGITS": "1",
+  "SGLANG_FASTPATH_SHARD_VERIFY_TOPK": "1",
+  "SGLANG_FASTPATH_SHARD_VERIFY_TOPP": "1",
+  "SGLANG_FASTPATH_TRACK_FOLD_V2": "1",
+  "SGLANG_FASTPATH_ZEROCOPY_GDN_VERIFY": "1",
+  "SGLANG_GDN_DEFERRED_COMMIT": "1",
+  "SGLANG_GDN_SHORT_EXTEND": "0",
+  "SGLANG_GDN_SHORT_EXTEND_V3": "0",
+  "SGLANG_GDN_SYNCFREE_CHUNK_META": "1",
+  "SGLANG_GDN_V7_FUSED_EPILOGUE": "1",
+  "SGLANG_GDN_VERIFY_CUDA": "1",
+  "SGLANG_GDN_VERIFY_V6": "1",
+  "SGLANG_GDN_VERIFY_V7": "1",
+  "SGLANG_MAMBA_LAZY_SYNCFREE_TRACK": "1",
+  "SGLANG_MAMBA_SYNCFREE_TRACK_INDICES": "1",
+  "SGLANG_QWEN38_FASTPATH": "1",
+  "SGLANG_SPARSE_ADAPTER_FOLD_NORM": "0",
+  "SGLANG_SPARSE_C2F_TOPK": "0",
+  "SGLANG_SPARSE_D32_ACC_FP16": "0",
+  "SGLANG_SPARSE_DEFER_K_SCATTER_TO_OPROJ_AR": "1",
+  "SGLANG_SPARSE_DENSE_ABOVE_LEN": "0",
+  "SGLANG_SPARSE_DOWN_PROJ_AR_OVERLAP": "1",
+  "SGLANG_SPARSE_FUSED_ADAPTER": "0",
+  "SGLANG_SPARSE_IK_FP8": "1",
+  "SGLANG_SPARSE_IK_INT4_HAD": "1",
+  "SGLANG_SPARSE_K": "3072",
+  "SGLANG_SPARSE_LOCAL": "124",
+  "SGLANG_SPARSE_MTP_EXTEND_SHARE": "1",
+  "SGLANG_SPARSE_MTP_SHARE_LAST_PAIR": "1",
+  "SGLANG_SPARSE_NATIVE_FA3_GQA": "1",
+  "SGLANG_SPARSE_PREDICTIVE_SHIFT": "4",
+  "SGLANG_SPARSE_PREFILL_K_OVERLAP": "0",
+  "SGLANG_SPARSE_SINK": "4",
+  "SGLANG_SPARSE_SR3_FAST_OUT": "1",
+  "SGLANG_SPARSE_SR3_PDL": "0",
+  "SGLANG_SPARSE_SYNC_GREEN_AR_SMS": "0",
+  "SGLANG_SPARSE_SYNC_JOIN_BEFORE_GEMM": "0",
+  "SGLANG_SPARSE_SYNC_MODE": "s3_ar",
+  "SGLANG_SPARSE_SYNC_ONLY_SLICE": "1",
+  "SGLANG_SPARSE_SYNC_SLICE_CTAS": "400",
+  "SGLANG_SPARSE_W7_BALANCED": "1",
+  "SGLANG_SPARSE_WGMMA_V3": "0",
+  "SGLANG_VERIFY_STAGE_BREADCRUMB": "1"
+ },
+ "drive": {
+  "conc": 32,
+  "ctx_len": 65536,
+  "cache_hit_pct": 100.0,
+  "lockstep_tok_s": 1046.9,
+  "clean_post_profile_tok_s": 1046.9,
+  "itl_p50_ms": 2.616,
+  "itl_p90_ms": 5.207,
+  "prof_wall_ms": 10011.5,
+  "start_resp": "Start profiling.\n",
+  "stop_resp": "Stop profiling. This will take some time.\n",
+  "sgl_steady_rows": 11,
+  "sgl_total_rows": 13,
+  "sgl_pure_tps_p50": 9951.1,
+  "sgl_pure_tps_mean": 7264.8,
+  "accept_len_p50": 3.27,
+  "kv_u_max": 0.4,
+  "mamba_u_max": 0.26
+ },
+ "nsys_contention": {
+  "sqlite": "nsys_hardened_535afdd_sparse_d128_s4_c32_64k.sqlite",
+  "device_id": 0,
+  "anchor_used": "_fused_chain_greedy_verify",
+  "steady_steps": 53,
+  "wall_ms": 10.4022,
+  "gpu_union_ms": 10.1471,
+  "kernel_sum_ms": 14.57,
+  "temporal_overlap_us": 4407.87,
+  "gpu_busy_pct": 97.55,
+  "indexer_topk_us": 880.55,
+  "categories_us_per_step": {
+   "gemm": 4827.32,
+   "allreduce": 1799.69,
+   "gdn": 1542.31,
+   "gdn_fold": 0.0,
+   "indexer": 153.09,
+   "topk_map": 727.46,
+   "sparse_gqa": 141.41,
+   "dense_fa3_kv": 955.24,
+   "norm_spec": 1063.75,
+   "fp8_quant": 23.71,
+   "other": 3329.5
+  },
+  "top_kernels": [
+   {
+    "name": "void d128_r2_int4_p64_score_kernel<(int)4, (bool)0, (bool)0, (int)1>(const void *, int, const float *, const unsigned int *, const __half *, const int *, const int *, const int *, const int *, const int *, __nv_bfloat16 *, float *, float *, int, int, int, int, int, long, int, int, int, int, int, int, int, int, int, int, int, int, int)",
+    "category": "other",
+    "calls_per_step": 95,
+    "avg_us": 31.11,
+    "us_per_step": 2955.67
+   },
+   {
+    "name": "void <unnamed>::all_reduce_kernel<<unnamed>::AllReducePullImpl<__nv_bfloat16, (unsigned int)4, (<unnamed>::PullMode)0, (bool)1>, (unsigned int)4, (int)2>(<unnamed>::AllReduceParams<T2>)",
+    "category": "allreduce",
+    "calls_per_step": 133,
+    "avg_us": 12.77,
+    "us_per_step": 1699.05
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)144, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)32, (unsigned int)7, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 65,
+    "avg_us": 22.26,
+    "us_per_step": 1447.19
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)80, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)32, (unsigned int)11, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 131,
+    "avg_us": 9.16,
+    "us_per_step": 1200.0
+   },
+   {
+    "name": "void gdn_v7::gdn_verify_v7_sub8_cuda_kernel<(int)8, (int)4, (int)1, (bool)1, (bool)1, (int)3>(const void *, int, const void *, int, const void *, int, float, float, const __nv_bfloat16 *, const __nv_bfloat16 *, const __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, float *, long, const void *, int, long, const void *, int, float, long, long, long, long, long, long, long, long, __nv_bfloat16 *, __nv_bfloat16 *, float *, float *, long, long, long, long, __nv_bfloat16 *, __nv_bfloat16 *, float *, float *, const int *, const int *, int, int, int, int, const __nv_bfloat16 *, long, long, const void *, int, unsigned char *, long, float *, int, float, long)",
+    "category": "gdn",
+    "calls_per_step": 48,
+    "avg_us": 22.44,
+    "us_per_step": 1077.24
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)64, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)13, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 65,
+    "avg_us": 15.1,
+    "us_per_step": 981.22
+   },
+   {
+    "name": "void cutlass::device_kernel<flash::enable_sm90_or_later<flash::FlashAttnFwdSm90<flash::CollectiveMainloopFwdSm90<(int)2, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cute::tuple<cute::C<(int)128>, cute::C<(int)80>, cute::C<(int)256>>, (int)256, cutlass::bfloat16_t, float, cutlass::arch::Sm90, (bool)1, (bool)0, (bool)0, (bool)1, (bool)1, (bool)0, (bool)0, (bool)0, (bool)1, (bool)1, (bool)1, (bool)1, (bool)0, cutlass::bfloat16_t, (bool)0, (int)1>, flash::CollectiveEpilogueFwd<cute::tuple<cute::C<(int)128>, cute::C<(int)256>, cute::C<(int)80>>, cute::tuple<cute::C<(int)1>, cute::C<(int)1>, cute::C<(int)1>>, cutlass::bfloat16_t, cutlass::arch::Sm90, (int)256, (bool)1, (bool)1, (bool)1, (bool)0>, flash::VarlenDynamicPersistentTileScheduler<(int)128, (int)80, (int)256, (int)128, (bool)1, (bool)1, (bool)1, (bool)1, (bool)1, (bool)1>>>>(T1::Params)",
+    "category": "dense_fa3_kv",
+    "calls_per_step": 16,
+    "avg_us": 48.95,
+    "us_per_step": 783.16
+   },
+   {
+    "name": "void fast_sr3_cluster_topk_kernel<(int)4, (int)512, (bool)1>(const void *, const float *, const long long *, int *, long long *, int, int, int, int, int, int, int, int)",
+    "category": "topk_map",
+    "calls_per_step": 16,
+    "avg_us": 40.18,
+    "us_per_step": 642.84
+   },
+   {
+    "name": "nvjet_sm90_tst_512x32_64x3_2x1_v_bz_TNT",
+    "category": "gemm",
+    "calls_per_step": 3,
+    "avg_us": 152.89,
+    "us_per_step": 458.66
+   },
+   {
+    "name": "void fused_gemma_add_rmsnorm_group128_fp8_kernel<(bool)1, (bool)1, (bool)1, (bool)1, (int)1>(const __nv_bfloat16 *, __nv_bfloat16 *, const __nv_bfloat16 *, __nv_fp8_e4m3 *, float *, __nv_bfloat16 *, int, int, int, float)",
+    "category": "norm_spec",
+    "calls_per_step": 63,
+    "avg_us": 5.45,
+    "us_per_step": 343.32
+   },
+   {
+    "name": "void fused_gemma_add_rmsnorm_group128_fp8_kernel<(bool)1, (bool)0, (bool)1, (bool)1, (int)1>(const __nv_bfloat16 *, __nv_bfloat16 *, const __nv_bfloat16 *, __nv_fp8_e4m3 *, float *, __nv_bfloat16 *, int, int, int, float)",
+    "category": "norm_spec",
+    "calls_per_step": 64,
+    "avg_us": 5.05,
+    "us_per_step": 323.2
+   },
+   {
+    "name": "void gdn_in_proj_ba::fast_in_proj_ba_mma_bm16_n8_kernel<(int)8>(const __nv_bfloat16 *, const __nv_bfloat16 *, __nv_bfloat16 *, int, int, int)",
+    "category": "gdn",
+    "calls_per_step": 48,
+    "avg_us": 5.69,
+    "us_per_step": 273.03
+   },
+   {
+    "name": "void cublasLt::splitKreduce_kernel<(int)32, (int)16, int, float, __nv_bfloat16, float, __nv_bfloat16, (bool)0, float, __nv_bfloat16, __nv_bfloat16, (bool)1, (bool)0, (bool)0, (bool)0>(cublasLt::cublasSplitKParams<T6>, const T4 *, const T10 *, T9 *, T5 *, const T6 *, const T6 *, const T11 *, const T4 *, T11 *, void *, long, T6 *, int *, T6 *, T6 *, const T6 *, const T6 *, const T6 *, const T6 *, const T6 *)",
+    "category": "gemm",
+    "calls_per_step": 32,
+    "avg_us": 6.11,
+    "us_per_step": 195.47
+   },
+   {
+    "name": "void conv1d_verify_w4_silu_cuda_kernel<(int)4, (bool)1, (bool)0, (bool)0, (bool)0>(const __nv_bfloat16 *, const void *, const void *, const __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, long, long, long, long, long, long, long, long, long, long, long, long, long, long, int)",
+    "category": "gdn",
+    "calls_per_step": 48,
+    "avg_us": 3.88,
+    "us_per_step": 186.13
+   },
+   {
+    "name": "nvjet_sm90_tst_256x128_64x4_2x1_v_bz_coopA_TNT",
+    "category": "gemm",
+    "calls_per_step": 1,
+    "avg_us": 163.88,
+    "us_per_step": 163.88
+   },
+   {
+    "name": "_fused_silu_mul_group128_fp8_kernel",
+    "category": "norm_spec",
+    "calls_per_step": 64,
+    "avg_us": 2.42,
+    "us_per_step": 154.83
+   },
+   {
+    "name": "_sgl_sparse_gqa_d256_splitk_kernel",
+    "category": "sparse_gqa",
+    "calls_per_step": 3,
+    "avg_us": 43.95,
+    "us_per_step": 131.85
+   },
+   {
+    "name": "nvjet_sm90_tst_16x64_64x16_4x2_h_bz_splitK_TNN",
+    "category": "gemm",
+    "calls_per_step": 16,
+    "avg_us": 7.29,
+    "us_per_step": 116.64
+   },
+   {
+    "name": "nvjet_sm90_tst_64x32_64x16_2x4_h_bz_splitK_TNT",
+    "category": "gemm",
+    "calls_per_step": 16,
+    "avg_us": 6.83,
+    "us_per_step": 109.29
+   },
+   {
+    "name": "_sgl_indexer_norm_split_scatter_kernel",
+    "category": "indexer",
+    "calls_per_step": 16,
+    "avg_us": 6.72,
+    "us_per_step": 107.52
+   },
+   {
+    "name": "void cutlass::device_kernel<flash::FlashAttnFwdCombine<cute::tuple<cute::C<(int)8>, cute::C<(int)128>>, (int)5, (int)256, (int)1, (bool)0, (bool)0, cutlass::bfloat16_t, float, cutlass::arch::Sm90>>(T1::Params)",
+    "category": "dense_fa3_kv",
+    "calls_per_step": 16,
+    "avg_us": 6.54,
+    "us_per_step": 104.66
+   },
+   {
+    "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase &)::[lambda() (instance 3)]::operator ()() const::[lambda() (instance 3)]::operator ()() const::[lambda(int) (instance 1)], std::array<char *, (unsigned long)2>, (int)4, TrivialOffsetCalculator<(int)1, unsigned int>, TrivialOffsetCalculator<(int)1, unsigned int>, at::native::memory::LoadWithCast<(int)1>, at::native::memory::StoreWithCast<(int)1>>(int, T1, T2, T4, T5, T6, T7)",
+    "category": "other",
+    "calls_per_step": 36,
+    "avg_us": 2.12,
+    "us_per_step": 76.15
+   },
+   {
+    "name": "_map_sgl_pos_to_packed_slot_pos_kernel",
+    "category": "topk_map",
+    "calls_per_step": 16,
+    "avg_us": 4.08,
+    "us_per_step": 65.35
+   },
+   {
+    "name": "kernel_cutlass_kernel_flashinfernormkernelsrmsnormRMSNormKernel_object_at__tensorptrbf16gmemalign128oi64512051201_tensorptrbf16gmemalign16o51201_tensorptrbf16gmemalign128oi64512051201___T_0",
+    "category": "norm_spec",
+    "calls_per_step": 19,
+    "avg_us": 3.35,
+    "us_per_step": 63.57
+   },
+   {
+    "name": "_fused_qk_rmsnorm_rope_gate_kernel",
+    "category": "norm_spec",
+    "calls_per_step": 19,
+    "avg_us": 3.13,
+    "us_per_step": 59.4
+   },
+   {
+    "name": "ncclDevKernel_AllGather_RING_LL(ncclDevKernelArgsStorage<(unsigned long)4096>)",
+    "category": "allreduce",
+    "calls_per_step": 4,
+    "avg_us": 13.06,
+    "us_per_step": 52.25
+   },
+   {
+    "name": "void flash::prepare_varlen_num_blocks_kernel<(int)2, (bool)1>(int, int, int, const int *, const int *, const int *, const int *, const int *, const int *, int, int, int, int, int, cutlass::FastDivmod, cutlass::FastDivmod, int *, int *, int *, int *, int *, bool, bool, bool, int)",
+    "category": "gemm",
+    "calls_per_step": 16,
+    "avg_us": 3.24,
+    "us_per_step": 51.88
+   },
+   {
+    "name": "void <unnamed>::all_reduce_kernel<<unnamed>::AllReducePushImpl<__nv_bfloat16, (unsigned int)4, (bool)1>, (unsigned int)4, (int)1>(<unnamed>::AllReduceParams<T2>)",
+    "category": "allreduce",
+    "calls_per_step": 8,
+    "avg_us": 6.07,
+    "us_per_step": 48.54
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)32, (unsigned int)48, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)32, (unsigned int)16, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 6,
+    "avg_us": 7.96,
+    "us_per_step": 47.76
+   },
+   {
+    "name": "void fwht128_transform_q_kernel<(int)0, (int)1>(const void *, void *, long, float)",
+    "category": "other",
+    "calls_per_step": 16,
+    "avg_us": 2.9,
+    "us_per_step": 46.37
+   }
+  ]
+ }
+}

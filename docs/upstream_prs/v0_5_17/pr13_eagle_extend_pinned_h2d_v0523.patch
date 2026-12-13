@@ -1,0 +1,274 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #13: Eliminate Pageable H2D Stream-Sync Bubbles in EAGLE-3 Decode & EXTEND Prep
+#
+# Motivation:
+#   In CUDA, calling `.to(device, non_blocking=True)` on a pageable (unpinned)
+#   CPU tensor STILL synchronizes the current CUDA stream before returning to
+#   the host thread. Under `--enable-overlap-schedule`, `_apply_war_barrier()`
+#   chains `schedule_stream` behind `forward_stream`, so any pageable H2D on
+#   `schedule_stream` stalls Python behind the entire in-flight GPU forward!
+#
+#   Two high-frequency paths in SGLang 0.5.23 exhibit this bug:
+#     1. `speculative/eagle_utils.py:914-934` (`eagle_prepare_for_decode`):
+#        Fires on EVERY EAGLE-3 decode/verify step. Allocates unpinned
+#        `cur_kv_lens_cpu` and `nxt_kv_lens_cpu` and calls
+#        `.to(device=batch.device, non_blocking=True)` TWICE — even though the
+#        comment directly above warns against syncing behind the WAR barrier!
+#        Worse, when `num_needed_tokens == 0` (~85-95% of decode steps at
+#        `page_size=64`), `alloc_for_spec_decode` never touches either GPU
+#        tensor and its trailing `max(kv_allocated_len, nxt)` loop is a no-op.
+#     2. `mem_cache/allocation.py:326-336` (`alloc_for_extend`) &
+#        `model_executor/forward_batch_info.py:839-914` (`ForwardBatch.init_new`):
+#        Fires on EVERY EXTEND / multi-turn prefill step. Issues 3 unpinned H2D
+#        copies in `alloc_for_extend` (`prefix_lens`, `extend_lens`,
+#        `req_pool_indices`) plus 2-5 unpinned H2D copies in
+#        `ForwardBatch.init_new` (`extend_seq_lens`, `extend_prefix_lens`, and
+#        on DP/dLLM batches `global_num_tokens`, `global_num_tokens_for_logprob`,
+#        `num_token_non_padded`, `positions`) — up to 7-8 pageable H2Ds/prefill!
+#
+# Fix & Safety Invariants:
+#   - `eagle_prepare_for_decode`:
+#     * Evaluate `max(nxt_kv_lens) <= row_width` in pure Python (no tensor
+#       allocation needed for the fail-fast assert).
+#     * Return early when `num_needed_tokens == 0` (0 tensor allocs, 0 H2Ds;
+#       `nxt == cur == r.kv.kv_allocated_len` for all reqs so
+#       `alloc_for_spec_decode` is a proven no-op).
+#     * When `num_needed_tokens > 0`, pack `[cur_kv_lens, nxt_kv_lens]` into
+#       ONE pinned `int32` tensor (`pin_memory=is_pin_memory_available(...)`)
+#       and issue a single truly non-blocking H2D DMA + zero-copy row slices.
+#   - `alloc_for_extend` (+ `_alloc_extend_loc_with_kv_reuse`):
+#     * Call `alloc_req_slots(...)` first (fail-loud before allocating pinned
+#       memory), then pack `[batch.prefix_lens, batch.extend_lens,
+#       req_pool_indices]` into ONE pinned `int64` tensor + single truly
+#       non-blocking H2D DMA + zero-copy contiguous row slices.
+#     * Pin `alloc_seq_lens_cpu` and replace `torch.tensor([-1], device=device)`
+#       with `torch.full((1,), -1, device=device)` in `_alloc_extend_loc_with_kv_reuse`.
+#   - `ForwardBatch.init_new`:
+#     * Compute `use_pin = is_pin_memory_available(device)` once and pack
+#       `[extend_seq_lens, extend_prefix_lens]` into ONE pinned `int32` tensor
+#       + single async H2D DMA (preserving `extend_*_cpu` host mirrors).
+#     * Pack `[global_num_tokens, global_num_tokens_for_logprob]` into ONE
+#       pinned `int64` tensor (when equal length, else individual pinned
+#       tensors) and pin `num_token_non_padded` and dLLM `positions`.
+#   - Zero sparse coupling, zero monkey-patches, 100% TP-deterministic, and
+#     cleanly stacks on top of PR #8 + PR #9 + PR #11 + PR #12 with --fuzz=0.
+#
+# Apply to sgl-project/sglang repo root:
+#   git apply docs/upstream_prs/pr13_eagle_extend_pinned_h2d_v0523.patch
+#   # or: patch --dry-run -p1 --fuzz=0 < docs/upstream_prs/pr13_eagle_extend_pinned_h2d_v0523.patch
+# Apply to installed site-packages/:
+#   patch --dry-run -p2 --fuzz=0 < docs/upstream_prs/pr13_eagle_extend_pinned_h2d_v0523.patch
+#
+--- a/python/sglang/srt/speculative/eagle_utils.py
++++ b/python/sglang/srt/speculative/eagle_utils.py
+@@ -26,6 +26,7 @@
+     is_xpu,
+ )
+ from sglang.srt.utils.async_probe import maybe_detect_oob
++from sglang.srt.utils.common import is_pin_memory_available
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.constrained.base_grammar_backend import GrammarMask
+@@ -911,16 +912,12 @@
+         num_needed_tokens += nxt - cur
+         r.decode_batch_idx += 1
+ 
+-    cur_kv_lens_cpu = torch.tensor(cur_kv_lens, dtype=torch.int32, device="cpu")
+-    nxt_kv_lens_cpu = torch.tensor(nxt_kv_lens, dtype=torch.int32, device="cpu")
+-
+     # Fail fast if the page>1 + topk>1 draft over-allocation
+     # (get_alloc_reserve_per_decode) outgrows the req_to_token row: the write below
+     # would OOB and free would leak KV. The row is widened to hold it in _init_pools
+     # (PR #26972); fail here with a clear error, not on a later cryptic CUDA assert.
+-
+-    if page_size > 1 and (get_spec().speculative_eagle_topk or 1) > 1:
+-        max_alloc_len = int(nxt_kv_lens_cpu.max())
++    if page_size > 1 and (get_spec().speculative_eagle_topk or 1) > 1 and nxt_kv_lens:
++        max_alloc_len = max(nxt_kv_lens)
+         row_width = batch.req_to_token_pool.req_to_token.shape[1]
+         assert max_alloc_len <= row_width, (
+             f"spec v2 page>1 topk>1 draft over-allocation ({max_alloc_len}) exceeds "
+@@ -928,24 +925,32 @@
+             f"row to hold committed + get_alloc_reserve_per_decode (PR #26972)."
+         )
+ 
+-    # non_blocking H2D: a blocking .to() syncs the schedule stream, which the WAR
++    # Fast path: when num_needed_tokens == 0 (~85-95% of decode steps at
++    # page_size=64), nxt == cur == r.kv.kv_allocated_len for every request, so
++    # alloc_for_spec_decode is a complete no-op; skip tensor creation and H2D.
++    if num_needed_tokens == 0:
++        return
++
++    # Pinned non_blocking H2D: without pin_memory=True, cudaMemcpyAsync on
++    # pageable host memory still syncs the schedule stream, which the WAR
+     # barrier has chained to the prev forward -> host stalls a full forward.
+-    cur_kv_lens_device = cur_kv_lens_cpu.to(device=batch.device, non_blocking=True)
+-    nxt_kv_lens_device = nxt_kv_lens_cpu.to(device=batch.device, non_blocking=True)
+-    tree_cache = batch.tree_cache
+-    req_to_token_pool = batch.req_to_token_pool
+-    req_pool_indices = batch.req_pool_indices
+-    reqs = batch.reqs
+-    cur_kv_lens = cur_kv_lens_device
+-    nxt_kv_lens = nxt_kv_lens_device
++    # Pack [cur_kv_lens, nxt_kv_lens] into one pinned buffer -> single DMA.
++    kv_lens_cpu = torch.tensor(
++        [cur_kv_lens, nxt_kv_lens],
++        dtype=torch.int32,
++        pin_memory=is_pin_memory_available(batch.device),
++    )
++    kv_lens_device = kv_lens_cpu.to(device=batch.device, non_blocking=True)
++    cur_kv_lens_cpu, nxt_kv_lens_cpu = kv_lens_cpu[0], kv_lens_cpu[1]
++    cur_kv_lens_device, nxt_kv_lens_device = kv_lens_device[0], kv_lens_device[1]
+     alloc_for_spec_decode(
+-        tree_cache,
+-        req_to_token_pool,
+-        reqs=reqs,
+-        req_pool_indices=req_pool_indices,
+-        cur_kv_lens=cur_kv_lens,
++        batch.tree_cache,
++        batch.req_to_token_pool,
++        reqs=batch.reqs,
++        req_pool_indices=batch.req_pool_indices,
++        cur_kv_lens=cur_kv_lens_device,
+         cur_kv_lens_cpu=cur_kv_lens_cpu,
+-        nxt_kv_lens=nxt_kv_lens,
++        nxt_kv_lens=nxt_kv_lens_device,
+         nxt_kv_lens_cpu=nxt_kv_lens_cpu,
+         num_needed_tokens=num_needed_tokens,
+         batch=batch,
+--- a/python/sglang/srt/mem_cache/allocation.py
++++ b/python/sglang/srt/mem_cache/allocation.py
+@@ -322,18 +322,29 @@
+             for r in batch.reqs
+         ]
+ 
+-    # Create tensors for allocation
+-    prefix_lens_cpu = torch.tensor(batch.prefix_lens, dtype=torch.int64)
+-    extend_lens_cpu = torch.tensor(batch.extend_lens, dtype=torch.int64)
+-    prefix_lens_device = prefix_lens_cpu.to(batch.device, non_blocking=True)
+-    extend_lens_device = extend_lens_cpu.to(batch.device, non_blocking=True)
+-
+     # Allocate req slots (raises RuntimeError if the pool is exhausted)
+     req_pool_indices = alloc_req_slots(
+         batch.req_to_token_pool, batch.reqs, batch.tree_cache
+     )
+-    req_pool_indices_cpu = torch.tensor(req_pool_indices, dtype=torch.int64)
+-    req_pool_indices_device = req_pool_indices_cpu.to(batch.device, non_blocking=True)
++
++    # Pack prefix_lens, extend_lens, and req_pool_indices into one pinned host
++    # buffer and issue a single truly non-blocking H2D DMA.
++    packed_cpu = torch.tensor(
++        [batch.prefix_lens, batch.extend_lens, req_pool_indices],
++        dtype=torch.int64,
++        pin_memory=is_pin_memory_available(batch.device),
++    )
++    packed_device = packed_cpu.to(batch.device, non_blocking=True)
++    prefix_lens_cpu, extend_lens_cpu, req_pool_indices_cpu = (
++        packed_cpu[0],
++        packed_cpu[1],
++        packed_cpu[2],
++    )
++    prefix_lens_device, extend_lens_device, req_pool_indices_device = (
++        packed_device[0],
++        packed_device[1],
++        packed_device[2],
++    )
+ 
+     # Allocate KV cache (throws exception on failure)
+     alloc_page_size = _alloc_page_size(batch)
+@@ -446,9 +457,10 @@
+                     for i in range(len(reuse_kv))
+                 ],
+                 dtype=torch.int64,
++                pin_memory=is_pin_memory_available(device),
+             )
+             last_loc = [
+-                (t[-1:] if len(t) > 0 else torch.tensor([-1], device=device))
++                (t[-1:] if len(t) > 0 else torch.full((1,), -1, device=device))
+                 for t in (r.prefix_indices for r in batch.reqs)
+             ]
+             fresh_slots = alloc_paged_token_slots_extend(
+--- a/python/sglang/srt/model_executor/forward_batch_info.py
++++ b/python/sglang/srt/model_executor/forward_batch_info.py
+@@ -809,6 +809,7 @@
+         ret._maybe_init_non_generation_fields(batch)
+ 
+         device = model_runner.device
++        use_pin = is_pin_memory_available(device)
+ 
+         if envs.SGLANG_KV_CANARY_ENABLE_TOKEN_ORACLE.get():
+             hashed = _hash_rids_to_tensor(
+@@ -836,9 +837,9 @@
+ 
+         num_tokens = len(batch.input_ids) if batch.input_ids is not None else 0
+         if enable_num_token_non_padded():
+-            ret.num_token_non_padded = torch.tensor(num_tokens, dtype=torch.int32).to(
+-                device, non_blocking=True
+-            )
++            ret.num_token_non_padded = torch.tensor(
++                num_tokens, dtype=torch.int32, pin_memory=use_pin
++            ).to(device, non_blocking=True)
+         ret.num_token_non_padded_cpu = num_tokens
+ 
+         # For MLP sync
+@@ -864,14 +865,22 @@
+ 
+             ret.original_global_num_tokens_cpu = batch.global_num_tokens
+             ret.global_num_tokens_cpu = global_num_tokens
+-            ret.global_num_tokens_gpu = torch.tensor(
+-                global_num_tokens, dtype=torch.int64
+-            ).to(device, non_blocking=True)
+-
+             ret.global_num_tokens_for_logprob_cpu = global_num_tokens_for_logprob
+-            ret.global_num_tokens_for_logprob_gpu = torch.tensor(
+-                global_num_tokens_for_logprob, dtype=torch.int64
+-            ).to(device, non_blocking=True)
++            if len(global_num_tokens) == len(global_num_tokens_for_logprob):
++                packed_global_num_tokens_gpu = torch.tensor(
++                    [global_num_tokens, global_num_tokens_for_logprob],
++                    dtype=torch.int64,
++                    pin_memory=use_pin,
++                ).to(device, non_blocking=True)
++                ret.global_num_tokens_gpu = packed_global_num_tokens_gpu[0]
++                ret.global_num_tokens_for_logprob_gpu = packed_global_num_tokens_gpu[1]
++            else:
++                ret.global_num_tokens_gpu = torch.tensor(
++                    global_num_tokens, dtype=torch.int64, pin_memory=use_pin
++                ).to(device, non_blocking=True)
++                ret.global_num_tokens_for_logprob_gpu = torch.tensor(
++                    global_num_tokens_for_logprob, dtype=torch.int64, pin_memory=use_pin
++                ).to(device, non_blocking=True)
+ 
+         if ret.forward_mode.is_idle():
+             ret.positions = torch.empty((0,), dtype=torch.int64, device=device)
+@@ -891,6 +900,7 @@
+                     for i in range(block_offset, block_offset + block_size)
+                 ],
+                 dtype=positions_dtype,
++                pin_memory=use_pin,
+             ).to(device, non_blocking=True)
+         elif (
+             ret.spec_info is not None
+@@ -904,14 +914,16 @@
+                 ret.positions = clamp_position(batch.seq_lens)
+         else:
+             if isinstance(extend_seq_lens, list):
+-                # Main path: H2D from host lists; populate *_cpu mirrors.
++                # Main path: pack [extend_seq_lens, extend_prefix_lens] into one
++                # pinned host buffer -> single truly non-blocking H2D DMA.
+                 assert isinstance(extend_prefix_lens, list)
+-                ret.extend_seq_lens = torch.tensor(
+-                    extend_seq_lens, dtype=torch.int32
+-                ).to(device, non_blocking=True)
+-                ret.extend_prefix_lens = torch.tensor(
+-                    extend_prefix_lens, dtype=torch.int32
++                extend_lens_gpu = torch.tensor(
++                    [extend_seq_lens, extend_prefix_lens],
++                    dtype=torch.int32,
++                    pin_memory=use_pin,
+                 ).to(device, non_blocking=True)
++                ret.extend_seq_lens = extend_lens_gpu[0]
++                ret.extend_prefix_lens = extend_lens_gpu[1]
+                 ret.extend_prefix_lens_cpu = extend_prefix_lens
+                 ret.extend_seq_lens_cpu = extend_seq_lens
+             else:

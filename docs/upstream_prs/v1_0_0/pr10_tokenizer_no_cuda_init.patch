@@ -1,0 +1,1630 @@
+--- a/_lazy_import.py
++++ b/_lazy_import.py
+@@ -26,3 +26,24 @@
+     def __call__(self, *args, **kwargs):
+         module = self._load()
+         return module(*args, **kwargs)
++
++
++def lazy_exports(namespace, **targets):
++    """Module __getattr__ for compatibility exports that import a heavy dependency."""
++    from pkgutil import resolve_name
++
++    def resolve(name):
++        if name == "__all__":
++            # Star imports used to see both the module globals and these names.
++            return [key for key in namespace if not key.startswith("_")] + [
++                key for key in targets if key not in namespace
++            ]
++        if name not in targets:
++            raise AttributeError(
++                f"module {namespace['__name__']!r} has no attribute {name!r}"
++            )
++        value = resolve_name(targets[name])
++        namespace[name] = value
++        return value
++
++    return resolve
+--- a/kernels/ops/attention/fla/chunk_delta_h.py
++++ b/kernels/ops/attention/fla/chunk_delta_h.py
+@@ -8,7 +8,6 @@
+ import torch
+ import triton
+ import triton.language as tl
+-
+ from sglang.kernels.ops.attention.fla.index import (
+     prepare_chunk_indices,
+     prepare_chunk_offsets,
+@@ -18,9 +17,9 @@
+     autotune_cache_kwargs,
+     is_nvidia_hopper,
+ )
++from sglang.srt.constants import FLA_CHUNK_SIZE as CHUNK_SIZE
+ 
+ NUM_WARPS = [2, 4] if is_nvidia_hopper else [2, 4, 8, 16]
+-CHUNK_SIZE = 64
+ GDN_CHUNK_H_BV = int(os.getenv("SGLANG_GDN_CHUNK_H_BV", "32"))
+ GDN_CHUNK_H_NUM_WARPS = int(os.getenv("SGLANG_GDN_CHUNK_H_NUM_WARPS", "4"))
+ GDN_CHUNK_H_NUM_STAGES = int(os.getenv("SGLANG_GDN_CHUNK_H_NUM_STAGES", "2"))
+--- a/srt/arg_groups/model_override_base.py
++++ b/srt/arg_groups/model_override_base.py
+@@ -7,9 +7,11 @@
+ import logging
+ from typing import Any, Callable, Dict, List, Optional, Tuple
+ 
+-from sglang.srt.platforms import current_platform
++from sglang.srt import platforms as _platforms
+ from sglang.srt.runtime_context import get_platform
+ from sglang.srt.utils.device import is_mps
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -317,8 +319,8 @@
+     """
+     cfg = resolving_view(server_args)
+     # OOT platforms provide their own default attention backend.
+-    if current_platform.is_out_of_tree():
+-        return current_platform.get_default_attention_backend()
++    if _platforms.current_platform.is_out_of_tree():
++        return _platforms.current_platform.get_default_attention_backend()
+ 
+     # Whisper requires flashinfer for cross-attention CUDA graph support.
+     if "WhisperForConditionalGeneration" in (
+--- a/srt/arg_groups/model_overrides/gemma4.py
++++ b/srt/arg_groups/model_overrides/gemma4.py
+@@ -3,14 +3,16 @@
+ import logging
+ from typing import Any, Dict
+ 
++from sglang.srt import platforms as _platforms
+ from sglang.srt.arg_groups.model_override_base import (
+     _register_for,
+     is_attention_backend_not_set,
+     model_config_of,
+     resolving_view,
+ )
+-from sglang.srt.platforms import current_platform
+ from sglang.srt.runtime_context import get_platform
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -32,11 +34,11 @@
+     An OOT platform owns the compatibility of its declared default backend.
+     Built-in platforms keep Gemma4's model-specific allowlist unchanged.
+     """
+-    if not current_platform.is_out_of_tree():
++    if not _platforms.current_platform.is_out_of_tree():
+         return _BUILTIN_ATTENTION_BACKENDS
+ 
+     try:
+-        platform_default = current_platform.get_default_attention_backend()
++        platform_default = _platforms.current_platform.get_default_attention_backend()
+     except NotImplementedError:
+         return _BUILTIN_ATTENTION_BACKENDS
+     return tuple(dict.fromkeys((*_BUILTIN_ATTENTION_BACKENDS, platform_default)))
+@@ -46,8 +48,8 @@
+     """Preserve built-in defaults while honoring the active OOT platform."""
+     if is_diffusion:
+         return "triton"
+-    if current_platform.is_out_of_tree():
+-        return current_platform.get_default_attention_backend()
++    if _platforms.current_platform.is_out_of_tree():
++        return _platforms.current_platform.get_default_attention_backend()
+     return "trtllm_mha" if get_platform().is_sm100 else "triton"
+ 
+ 
+--- a/srt/arg_groups/overrides.py
++++ b/srt/arg_groups/overrides.py
+@@ -2164,13 +2164,7 @@
+     from sglang.srt.arg_groups.model_override_base import model_config_of
+ 
+     if not hasattr(server_args, "_mamba_cache_chunk_size"):
+-        try:
+-            from sglang.kernels.ops.attention.fla.chunk_delta_h import (
+-                CHUNK_SIZE as FLA_CHUNK_SIZE,
+-            )
+-        except ImportError:
+-            # Must match sglang.kernels.ops.attention.fla.chunk_delta_h.CHUNK_SIZE
+-            FLA_CHUNK_SIZE = 64
++        from sglang.srt.constants import FLA_CHUNK_SIZE
+ 
+         hf_config = model_config_of(server_args).hf_config
+         chunk_size = getattr(hf_config, "mamba_chunk_size", FLA_CHUNK_SIZE)
+--- a/srt/configs/model_config.py
++++ b/srt/configs/model_config.py
+@@ -17,6 +17,7 @@
+ import logging
+ import math
+ import os
++import sys
+ from enum import Enum, IntEnum, auto
+ from functools import cached_property, lru_cache
+ from pathlib import Path
+@@ -2184,10 +2185,6 @@
+ 
+     # adapted from https://github.com/vllm-project/vllm/blob/v0.6.4.post1/vllm/config.py
+     def _verify_quantization(self) -> None:
+-        # Deferred: the registry imports every quantization method's kernels.
+-        from sglang.srt.layers.quantization import QUANTIZATION_METHODS
+-
+-        supported_quantization = [*QUANTIZATION_METHODS]
+         rocm_supported_quantization = [
+             "awq",
+             "fp8",
+@@ -2266,6 +2263,23 @@
+             )
+         quant_cfg = cfg_list[0] if cfg_list else None
+ 
++        if self.quantization is None and quant_cfg is None:
++            return
++        # Native FP8 needs no format conversion. Honor a registry already
++        # loaded by a plugin, including its additional override callbacks.
++        if (
++            self.quantization in (None, "fp8")
++            and quant_cfg is not None
++            and quant_cfg.get("quant_method") == "fp8"
++            and not quant_cfg.get("quant_algo")
++            and "sglang.srt.layers.quantization" not in sys.modules
++        ):
++            self.quantization = "fp8"
++            return
++
++        from sglang.srt.layers.quantization import QUANTIZATION_METHODS
++
++        supported_quantization = [*QUANTIZATION_METHODS]
+         if quant_cfg is not None:
+             quant_method = quant_cfg.get(
+                 "quant_method", "" if not self.quantization else self.quantization
+--- a/srt/configs/qwen3_asr.py
++++ b/srt/configs/qwen3_asr.py
+@@ -15,6 +15,13 @@
+ )
+ 
+ logger = logging.getLogger(__name__)
++
++
++AUDIO_PLACEHOLDER = "<|audio_start|><|audio_pad|><|audio_end|>"
++
++DEFAULT_ASR_PROMPT = (
++    f"<|im_start|>user\n{AUDIO_PLACEHOLDER}<|im_end|>\n<|im_start|>assistant\n"
++)
+ 
+ 
+ class Qwen3ASRProcessor(ProcessorMixin):
+--- a/srt/constants.py
++++ b/srt/constants.py
+@@ -30,3 +30,7 @@
+ MIS_DELIMITER_TOKEN_ID = 9999
+ 
+ GIB_BYTES = 1073741824  # 1024**3
++
++SCHEDULER_PIDS_ARG = "scheduler_pids"
++
++FLA_CHUNK_SIZE = 64
+--- a/srt/entrypoints/engine.py
++++ b/srt/entrypoints/engine.py
+@@ -50,13 +50,13 @@
+ import torch
+ import uvloop
+ import zmq
+-
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.arg_groups.model_override_base import (
+     attention_backends_of,
+     resolved_view,
+     resolving_view,
+ )
+-from sglang.srt.elastic_ep.expert_backup_manager import run_expert_backup_manager
++from sglang.srt.constants import SCHEDULER_PIDS_ARG as SCHEDULER_PIDS_ARG
+ from sglang.srt.entrypoints.engine_info_bootstrap_server import (
+     EngineInfoBootstrapServer,
+ )
+@@ -69,11 +69,6 @@
+ )
+ from sglang.srt.entrypoints.sidecar import rust_server_sidecar
+ from sglang.srt.environ import envs
+-from sglang.srt.managers.data_parallel_controller import (
+-    SCHEDULER_PIDS_ARG,
+-    run_data_parallel_controller_process,
+-    run_scheduler_process_with_init_pipe,
+-)
+ from sglang.srt.managers.detokenizer_manager import run_detokenizer_process
+ from sglang.srt.managers.disagg_service import start_disagg_service_for_rust_server
+ from sglang.srt.managers.io_struct import (
+@@ -111,7 +106,6 @@
+     write_data_for_multi_tokenizer,
+ )
+ from sglang.srt.managers.req_types import ReturnHiddenStatesMode
+-from sglang.srt.managers.scheduler import run_scheduler_process
+ from sglang.srt.managers.tokenizer_manager import (
+     TokenizerManager,
+     get_tokenizer_worker_class,
+@@ -172,7 +166,6 @@
+ )
+ from sglang.srt.utils.torch_memory_saver_adapter import TorchMemorySaverAdapter
+ from sglang.srt.utils.watchdog import SubprocessWatchdog
+-from sglang.srt.weight_cache.daemon import spawn_weight_cache_daemon
+ from sglang.srt.weight_cache.protocol import (
+     cleanup_stale_daemon_files,
+     compute_local_gpu_id,
+@@ -184,6 +177,38 @@
+ asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+ 
+ _is_cuda = is_cuda()
++
++
++__getattr__ = _lazy_exports(
++    globals(),
++    run_expert_backup_manager="sglang.srt.elastic_ep.expert_backup_manager:run_expert_backup_manager",
++    spawn_weight_cache_daemon="sglang.srt.weight_cache.daemon:spawn_weight_cache_daemon",
++    run_scheduler_process="sglang.srt.managers.scheduler:run_scheduler_process",
++    run_scheduler_process_with_init_pipe="sglang.srt.managers.data_parallel_controller:run_scheduler_process_with_init_pipe",
++    run_data_parallel_controller_process="sglang.srt.managers.data_parallel_controller:run_data_parallel_controller_process",
++)
++
++
++def _run_scheduler_process(*args, **kwargs):
++    from sglang.srt.managers.scheduler import run_scheduler_process
++
++    return run_scheduler_process(*args, **kwargs)
++
++
++def _run_scheduler_process_with_init_pipe(*args, **kwargs):
++    from sglang.srt.managers.data_parallel_controller import (
++        run_scheduler_process_with_init_pipe,
++    )
++
++    return run_scheduler_process_with_init_pipe(*args, **kwargs)
++
++
++def _run_data_parallel_controller_process(*args, **kwargs):
++    from sglang.srt.managers.data_parallel_controller import (
++        run_data_parallel_controller_process,
++    )
++
++    return run_data_parallel_controller_process(*args, **kwargs)
+ 
+ 
+ def _server_args_for_logging(server_args: ServerArgs) -> Dict[str, Any]:
+@@ -285,7 +310,7 @@
+     # and launch processes for their private forks.
+     server_args_class: ServerArgs = ServerArgs
+     init_tokenizer_manager_func: Callable = staticmethod(init_tokenizer_manager)
+-    run_scheduler_process_func: Callable = staticmethod(run_scheduler_process)
++    run_scheduler_process_func: Callable = staticmethod(_run_scheduler_process)
+     run_detokenizer_process_func: Callable = staticmethod(run_detokenizer_process)
+ 
+     # Backend-specific launch handle: the Ray engine schedules its actors onto a
+@@ -763,6 +788,8 @@
+         (``python -m sglang.srt.weight_cache.daemon``) plus
+         ``--weight-cache-mode client``, where the daemon outlives the engine.
+         """
++        from sglang.srt.weight_cache.daemon import spawn_weight_cache_daemon
++
+         # Multi-node needs an explicit rendezvous address; otherwise each node
+         # picks its own local 127.0.0.1 port (below) and the per-node daemons
+         # can never form the joint process group.
+@@ -959,7 +986,7 @@
+ 
+                     with maybe_reindex_device_id(gpu_id) as gpu_id:
+                         if prelaunch_dp_schedulers:
+-                            target = run_scheduler_process_with_init_pipe
++                            target = _run_scheduler_process_with_init_pipe
+                             args = (run_scheduler_process_func, writer)
+                         else:
+                             target = run_scheduler_process_func
+@@ -996,7 +1023,7 @@
+             reader, writer = mp.Pipe(duplex=False)
+             scheduler_pipe_readers = [reader]
+             proc = mp.Process(
+-                target=run_data_parallel_controller_process,
++                target=_run_data_parallel_controller_process,
+                 kwargs=dict(
+                     server_args=server_args,
+                     port_args=port_args,
+@@ -1300,6 +1327,10 @@
+             get_exec().moe.enable_elastic_expert_backup
+             and get_exec().moe.elastic_ep_backend is not None
+         ):
++            from sglang.srt.elastic_ep.expert_backup_manager import (
++                run_expert_backup_manager,
++            )
++
+             run_expert_backup_manager(server_args, port_args)
+ 
+         if get_parallel().node_rank >= 1:
+--- a/srt/entrypoints/http_server.py
++++ b/srt/entrypoints/http_server.py
+@@ -75,6 +75,7 @@
+ from pydantic import ValidationError
+ from uvicorn.supervisors.multiprocess import Multiprocess
+ 
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.configs.model_config import load_joint_head_config, load_pointer_head
+ from sglang.srt.constants import HEALTH_CHECK_RID_PREFIX
+ from sglang.srt.disaggregation.mode import FAKE_BOOTSTRAP_HOST, DisaggregationMode
+@@ -84,11 +85,6 @@
+ )
+ from sglang.srt.entrypoints.anthropic.serving import AnthropicServing
+ from sglang.srt.entrypoints.api_contract import generate_contract_error
+-from sglang.srt.entrypoints.engine import (
+-    Engine,
+-    init_tokenizer_manager,
+-    node_hosts_rust_server,
+-)
+ from sglang.srt.entrypoints.ollama.protocol import (
+     OllamaChatRequest,
+     OllamaGenerateRequest,
+@@ -182,7 +178,6 @@
+     read_from_shared_memory,
+     write_data_for_multi_tokenizer,
+ )
+-from sglang.srt.managers.scheduler import run_scheduler_process
+ from sglang.srt.managers.tokenizer_manager import (
+     ServerStatus,
+     TokenizerManager,
+@@ -220,6 +215,14 @@
+ from sglang.srt.utils.msgspec_utils import msgspec_to_builtins
+ from sglang.srt.utils.watchdog import SubprocessWatchdog
+ from sglang.version import __version__
++
++__getattr__ = _lazy_exports(
++    globals(),
++    Engine="sglang.srt.entrypoints.engine:Engine",
++    init_tokenizer_manager="sglang.srt.entrypoints.engine:init_tokenizer_manager",
++    node_hosts_rust_server="sglang.srt.entrypoints.engine:node_hosts_rust_server",
++    run_scheduler_process="sglang.srt.managers.scheduler:run_scheduler_process",
++)
+ 
+ logger = logging.getLogger(__name__)
+ asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+@@ -2471,6 +2474,11 @@
+             "stream": False,
+             "temperature": 0.0,
+         }
++        # Exercise the vision tower, while keeping a CPU-transport tokenizer
++        # free of a persistent CUDA context just for this synthetic PNG.
++        processor = getattr(_global_state.tokenizer_manager, "mm_processor", None)
++        if getattr(processor, "supports_cpu_image_warmup", False):
++            json_data["mm_processor_kwargs"] = {"image_processor_device": "cpu"}
+     else:
+         json_data["text"] = [
+             "The capital city of France is"
+@@ -3230,8 +3238,8 @@
+ 
+ def launch_server(
+     server_args: ServerArgs,
+-    init_tokenizer_manager_func: Callable = init_tokenizer_manager,
+-    run_scheduler_process_func: Callable = run_scheduler_process,
++    init_tokenizer_manager_func: Optional[Callable] = None,
++    run_scheduler_process_func: Optional[Callable] = None,
+     run_detokenizer_process_func: Callable = run_detokenizer_process,
+     execute_warmup_func: Callable = _execute_server_warmup,
+     launch_callback: Optional[Callable[[], None]] = None,
+@@ -3251,6 +3259,18 @@
+     1. The HTTP server, Engine, and TokenizerManager all run in the main process.
+     2. Inter-process communication is done through IPC (each process uses a different port) via the ZMQ library.
+     """
++
++    from sglang.srt.entrypoints.engine import (
++        Engine,
++        init_tokenizer_manager,
++        node_hosts_rust_server,
++    )
++
++    if init_tokenizer_manager_func is None:
++        init_tokenizer_manager_func = init_tokenizer_manager
++    if run_scheduler_process_func is None:
++        run_scheduler_process_func = Engine.run_scheduler_process_func
++
+     reserved_socket = _reserve_http_socket(server_args)
+     try:
+         # Launch subprocesses
+--- a/srt/entrypoints/openai/transcription_adapters/qwen3_asr.py
++++ b/srt/entrypoints/openai/transcription_adapters/qwen3_asr.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++from sglang.srt.configs.qwen3_asr import DEFAULT_ASR_PROMPT
+ from sglang.srt.entrypoints.openai.protocol import (
+     TranscriptionRequest,
+     TranscriptionUsage,
+@@ -9,7 +10,6 @@
+     TranscriptionAdapter,
+     register_transcription_adapter,
+ )
+-from sglang.srt.multimodal.processors.qwen3_asr import DEFAULT_ASR_PROMPT
+ 
+ 
+ @register_transcription_adapter("Qwen3ASR")
+--- a/srt/layers/activation.py
++++ b/srt/layers/activation.py
+@@ -27,6 +27,9 @@
+     divide,
+ )
+ from sglang.srt.environ import envs
++from sglang.srt.layers.pooler import (
++    get_cross_encoder_activation_function as get_cross_encoder_activation_function,
++)
+ from sglang.srt.layers.quantization.base_config import QuantizationConfig
+ from sglang.srt.layers.utils.common import set_weight_attrs
+ from sglang.srt.model_executor.cuda_graph_config import (
+@@ -491,19 +494,3 @@
+             act_fn, intermediate_size, input_is_parallel, params_dtype
+         )
+     return act_fn
+-
+-
+-def get_cross_encoder_activation_function(config: PretrainedConfig):
+-    if (
+-        hasattr(config, "sbert_ce_default_activation_function")
+-        and config.sbert_ce_default_activation_function is not None
+-    ):
+-        function_name = config.sbert_ce_default_activation_function
+-        assert function_name.startswith("torch.nn.modules."), (
+-            "Loading of activation functions is restricted to "
+-            "torch.nn.modules for security reasons"
+-        )
+-        return dynamic_import(function_name)()
+-    else:
+-        # adapt bge-reranker
+-        return nn.Identity()
+--- a/srt/layers/cp/__init__.py
++++ b/srt/layers/cp/__init__.py
+@@ -14,6 +14,7 @@
+ 
+ """Context parallel strategy abstractions."""
+ 
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.layers.cp.base import (
+     BaseContextParallelMetadata,
+     ContextParallelStrategy,
+@@ -26,14 +27,14 @@
+     is_interleave,
+     is_zigzag,
+ )
+-from sglang.srt.layers.cp.interleave import (
+-    InterleaveContextParallelMetadata,
+-    InterleaveCPStrategy,
+-)
+-from sglang.srt.layers.cp.zigzag import (
+-    ContextParallelMetadata,
+-    ZigzagContextParallelMetadata,
+-    ZigzagCPStrategy,
++
++__getattr__ = _lazy_exports(
++    globals(),
++    InterleaveContextParallelMetadata="sglang.srt.layers.cp.interleave:InterleaveContextParallelMetadata",
++    InterleaveCPStrategy="sglang.srt.layers.cp.interleave:InterleaveCPStrategy",
++    ContextParallelMetadata="sglang.srt.layers.cp.zigzag:ContextParallelMetadata",
++    ZigzagContextParallelMetadata="sglang.srt.layers.cp.zigzag:ZigzagContextParallelMetadata",
++    ZigzagCPStrategy="sglang.srt.layers.cp.zigzag:ZigzagCPStrategy",
+ )
+ 
+ __all__ = [
+--- a/srt/layers/pooler.py
++++ b/srt/layers/pooler.py
+@@ -11,8 +11,8 @@
+ import torch.nn as nn
+ from transformers import PretrainedConfig
+ 
+-from sglang.srt.layers.activation import get_cross_encoder_activation_function
+ from sglang.srt.runtime_context import get_context, get_model
++from sglang.srt.utils.common import dynamic_import
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.model_executor.forward_batch_info import ForwardBatch
+@@ -285,6 +285,22 @@
+         return EmbeddingPoolerOutput(embeddings=pooled_data)
+ 
+ 
++def get_cross_encoder_activation_function(config: PretrainedConfig):
++    if (
++        hasattr(config, "sbert_ce_default_activation_function")
++        and config.sbert_ce_default_activation_function is not None
++    ):
++        function_name = config.sbert_ce_default_activation_function
++        assert function_name.startswith("torch.nn.modules."), (
++            "Loading of activation functions is restricted to "
++            "torch.nn.modules for security reasons"
++        )
++        return dynamic_import(function_name)()
++    else:
++        # adapt bge-reranker
++        return nn.Identity()
++
++
+ class CrossEncodingPooler(nn.Module):
+     """A layer that pools specific information from hidden states.
+ 
+--- a/srt/managers/data_parallel_controller.py
++++ b/srt/managers/data_parallel_controller.py
+@@ -28,7 +28,7 @@
+ import psutil
+ import setproctitle
+ import zmq
+-
++from sglang.srt.constants import SCHEDULER_PIDS_ARG as SCHEDULER_PIDS_ARG
+ from sglang.srt.elastic_ep.topology import (
+     attn_replica_size,
+     physical_ep_rank_to_dp_rank,
+@@ -92,8 +92,6 @@
+ 
+ logger = logging.getLogger(__name__)
+ 
+-SCHEDULER_PIDS_ARG = "scheduler_pids"
+-
+ 
+ @dataclass(frozen=True)
+ class WorkerPortHandshake:
+--- a/srt/managers/multimodal_processor.py
++++ b/srt/managers/multimodal_processor.py
+@@ -19,6 +19,21 @@
+ logger = logging.getLogger(__name__)
+ 
+ PROCESSOR_MAPPING = {}
++
++QWEN_VL_MODEL_MODULES = {
++    "Qwen2VLForConditionalGeneration": "qwen2_vl",
++    "Qwen2_5_VLForConditionalGeneration": "qwen2_5_vl",
++    "Qwen3VLForConditionalGeneration": "qwen3_vl",
++    "Qwen3VLMoeForConditionalGeneration": "qwen3_vl_moe",
++    "Qwen3_5ForConditionalGeneration": "qwen3_5",
++    "Qwen3_5MoeForConditionalGeneration": "qwen3_5",
++    "Qwen3_5ForCausalLMMTP": "qwen3_5_mtp",
++    "InternS2PreviewForConditionalGeneration": "interns2preview",
++    "InternS2MobiusForConditionalGeneration": "interns2_mobius",
++    "Qwen3OmniMoeForConditionalGeneration": "qwen3_omni_moe",
++    "Cosmos3ForConditionalGeneration": "cosmos3",
++    "Qwen4ExpForConditionalGeneration": "qwen4_exp",
++}
+ 
+ 
+ def import_processors(package_name: str, overwrite: bool = False):
+@@ -47,6 +62,23 @@
+                                 del PROCESSOR_MAPPING[model_cls]
+                                 break
+                     PROCESSOR_MAPPING[arch] = cls
++
++
++def builtin_tokenizer_processor(hf_config):
++    """Select a built-in processor shared by native and Transformers backends."""
++    from sglang.srt.environ import envs
++
++    if (
++        PROCESSOR_MAPPING
++        or envs.SGLANG_EXTERNAL_MM_PROCESSOR_PACKAGE.get()
++        or get_mm().enable_token_space_processor
++        or len(hf_config.architectures or ()) != 1
++        or hf_config.architectures[0] not in QWEN_VL_MODEL_MODULES
++    ):
++        return None
++    from sglang.srt.multimodal.processors.qwen_vl import QwenVLImageProcessor
++
++    return QwenVLImageProcessor
+ 
+ 
+ def get_mm_processor_cls(hf_config, model_config=None):
+@@ -93,9 +125,11 @@
+     processor,
+     transport_mode,
+     model_config=None,
++    processor_cls=None,
+     **kwargs,
+ ) -> BaseMultimodalProcessor:
+-    processor_cls = get_mm_processor_cls(hf_config, model_config)
++    if processor_cls is None:
++        processor_cls = get_mm_processor_cls(hf_config, model_config)
+     if processor_cls is None:
+         raise ValueError(
+             f"No processor registered for architecture: {hf_config.architectures}.\n"
+--- a/srt/managers/req_types.py
++++ b/srt/managers/req_types.py
+@@ -24,6 +24,7 @@
+ import msgspec
+ import torch
+ 
++from sglang.srt.constants import HEALTH_CHECK_RID_PREFIX
+ from sglang.srt.environ import envs
+ from sglang.srt.model_executor.forward_mode import CaptureHiddenMode
+ from sglang.srt.multimodal.modality import Modality, MultimodalInputFormat
+@@ -33,6 +34,11 @@
+     RETAINED_CUDA_IPC_FEATURE_PROXY_KEY,
+     CudaIpcTensorTransportProxy,
+ )
++from sglang.srt.runtime_context import (
++    get_exec,
++    get_spec,
++    max_speculative_num_draft_tokens,
++)
+ from sglang.srt.utils import flatten_nested_list
+ 
+ # Constant used as the base offset for MM (multimodal) pad values.
+@@ -49,6 +55,42 @@
+ 
+ ReturnHiddenStatesMode = Union[bool, Literal["last"]]
+ SamplingLogprobsMode = Literal["selected", "support"]
++
++
++def is_health_check_generate_req(recv_req):
++    rid = getattr(recv_req, "rid", None)
++    return rid is not None and rid.startswith(HEALTH_CHECK_RID_PREFIX)
++
++
++def compute_num_reserved_tokens() -> int:
++    """Output token slots reserved per request, on top of its input.
++
++    The current eagle implementation stores draft tokens in the output token
++    slots, so the context budget has to account for them; every other algorithm
++    reserves nothing. Shared by `TokenizerManager` and the rust server's
++    `server_args` handoff (`RustServer._build_server_args`), which needs the same
++    number to run the total-token check in Rust.
++    """
++    from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
++
++    spec = get_spec()
++    algorithm = SpeculativeAlgorithm.from_string(spec.speculative_algorithm)
++    if not algorithm.is_eagle():
++        return 0
++    return max(
++        spec.speculative_eagle_topk * spec.speculative_num_steps,
++        max_speculative_num_draft_tokens(),
++    )
++
++
++def get_server_return_hidden_states_mode() -> CaptureHiddenMode:
++    features = get_exec().features
++    mode = features.return_hidden_states_mode
++    if mode == "last":
++        return CaptureHiddenMode.LAST
++    if mode == "full" or features.enable_return_hidden_states:
++        return CaptureHiddenMode.FULL
++    return CaptureHiddenMode.NULL
+ 
+ 
+ def get_return_hidden_states_mode(
+--- a/srt/managers/tokenizer_control_mixin.py
++++ b/srt/managers/tokenizer_control_mixin.py
+@@ -10,6 +10,7 @@
+ 
+ import fastapi
+ 
++from sglang.srt import platforms as _platforms
+ from sglang.srt.disaggregation.mode import DisaggregationMode
+ from sglang.srt.lora.lora_registry import LoRARef
+ from sglang.srt.managers.communicator import FanOutCommunicator
+@@ -90,7 +91,6 @@
+     UpdateWeightVersionReqOutput,
+ )
+ from sglang.srt.managers.load_snapshot import LoadSnapshot
+-from sglang.srt.platforms import current_platform
+ from sglang.srt.runtime_context import (
+     get_disagg,
+     get_lora,
+@@ -107,6 +107,8 @@
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.managers.tokenizer_manager import TokenizerManager
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -410,7 +412,7 @@
+         self.auto_create_handle_loop()
+         req = req or ProfileReq()
+         req.req_type = ProfileReqType.START_PROFILE
+-        current_platform.apply_profile_request_defaults(req)
++        _platforms.current_platform.apply_profile_request_defaults(req)
+         env_with_stack: bool = get_bool_env_var("SGLANG_PROFILE_WITH_STACK", "true")
+         req.with_stack = (
+             False if req.with_stack is False or env_with_stack is False else True
+--- a/srt/managers/tokenizer_manager.py
++++ b/srt/managers/tokenizer_manager.py
+@@ -58,6 +58,7 @@
+ import zmq.asyncio
+ from fastapi import BackgroundTasks
+ 
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.beam_search.output import (
+     build_beam_search_out,
+     try_build_beam_search_out_dict,
+@@ -132,23 +133,22 @@
+     unwrap_from_pickle,
+ )
+ from sglang.srt.managers.load_snapshot import create_load_snapshot_reader
+-from sglang.srt.managers.mm_utils import wrap_shm_features
+-from sglang.srt.managers.multimodal_processor import get_mm_processor, import_processors
++from sglang.srt.managers.multimodal_processor import (
++    builtin_tokenizer_processor,
++    get_mm_processor,
++    import_processors,
++)
+ from sglang.srt.managers.positional_embeds_transport import PositionalEmbedsTransport
+ from sglang.srt.managers.req_types import (
++    compute_num_reserved_tokens,
+     get_request_return_hidden_states_mode,
++    get_server_return_hidden_states_mode,
++    is_health_check_generate_req,
+ )
+ from sglang.srt.managers.scheduler_input_blocker import input_blocker_guard_region
+ from sglang.srt.managers.tokenizer_control_mixin import TokenizerControlMixin
+ from sglang.srt.managers.tokenizer_manager_score_mixin import TokenizerManagerScoreMixin
+-from sglang.srt.managers.utils import (
+-    compute_num_reserved_tokens,
+-    is_health_check_generate_req,
+-)
+ from sglang.srt.mem_cache.events import attach_mm_routing_labels
+-from sglang.srt.model_executor.forward_batch_info import (
+-    get_server_return_hidden_states_mode,
+-)
+ from sglang.srt.multimodal.mm_utils import has_valid_data
+ from sglang.srt.multimodal.token_space_mm_process.registry import (
+     register_token_space_models,
+@@ -239,6 +239,11 @@
+ 
+ asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+ 
++__getattr__ = _lazy_exports(
++    globals(),
++    wrap_shm_features="sglang.srt.managers.mm_utils:wrap_shm_features",
++)
++
+ _REQUEST_STATE_WAIT_TIMEOUT = envs.SGLANG_REQUEST_STATE_WAIT_TIMEOUT.get()
+ 
+ logger = logging.getLogger(__name__)
+@@ -723,7 +728,9 @@
+ 
+         # Initialize tokenizer and processor
+         if self.model_config.is_multimodal and not get_disagg().language_model_only:
+-            import_processors("sglang.srt.multimodal.processors")
++            processor_cls = builtin_tokenizer_processor(self.model_config.hf_config)
++            if processor_cls is None:
++                import_processors("sglang.srt.multimodal.processors")
+             register_token_space_models()
+             if mm_process_pkg := envs.SGLANG_EXTERNAL_MM_PROCESSOR_PACKAGE.get():
+                 import_processors(mm_process_pkg, overwrite=True)
+@@ -739,6 +746,7 @@
+                 _processor,
+                 transport_mode,
+                 model_config=self.model_config,
++                processor_cls=processor_cls,
+             )
+ 
+             if get_serving().skip_tokenizer_init:
+@@ -2003,7 +2011,10 @@
+                 hook.on_request_dispatched(
+                     rid_to_state=self.rid_to_state, tokenized_obj=tokenized_obj
+                 )
+-            tokenized_obj = wrap_shm_features(tokenized_obj)
++            if tokenized_obj.mm_inputs:
++                from sglang.srt.managers.mm_utils import wrap_shm_features
++
++                tokenized_obj = wrap_shm_features(tokenized_obj)
+             time_stats = tokenized_obj.time_stats
+             tokenized_obj.wrap_pickle_fields()
+             self._dispatch_to_scheduler(tokenized_obj)
+--- a/srt/managers/utils.py
++++ b/srt/managers/utils.py
+@@ -19,6 +19,12 @@
+ from sglang.srt.managers import io_struct
+ from sglang.srt.managers.auxiliary_output import append_auxiliary_output
+ from sglang.srt.managers.io_struct import AbortReq, FinishReasonDict
++from sglang.srt.managers.req_types import (
++    compute_num_reserved_tokens as compute_num_reserved_tokens,
++)
++from sglang.srt.managers.req_types import (
++    is_health_check_generate_req as is_health_check_generate_req,
++)
+ from sglang.srt.mem_cache.kv_weight_version_tracker import KvWeightVersionRecord
+ from sglang.srt.model_executor.forward_batch_info import PPProxyTensors
+ from sglang.srt.runtime_context import (
+@@ -477,11 +483,6 @@
+         self.copy_done.record()
+ 
+ 
+-def is_health_check_generate_req(recv_req):
+-    rid = getattr(recv_req, "rid", None)
+-    return rid is not None and rid.startswith(HEALTH_CHECK_RID_PREFIX)
+-
+-
+ class MsgpackDecodeError(ValueError):
+     """A msgpack frame the typed decoder rejected, with the failure explained:
+     ``rid`` (when recoverable from the raw tagged array) and a human-readable
+@@ -534,25 +535,6 @@
+         raise MsgpackDecodeError(rid, msg) from e
+ 
+ 
+-def compute_num_reserved_tokens() -> int:
+-    """Output token slots reserved per request, on top of its input.
+-
+-    The current eagle implementation stores draft tokens in the output token
+-    slots, so the context budget has to account for them; every other algorithm
+-    reserves nothing. Shared by `TokenizerManager` and the rust server's
+-    `server_args` handoff (`RustServer._build_server_args`), which needs the same
+-    number to run the total-token check in Rust.
+-    """
+-    spec = get_spec()
+-    algorithm = SpeculativeAlgorithm.from_string(spec.speculative_algorithm)
+-    if not algorithm.is_eagle():
+-        return 0
+-    return max(
+-        spec.speculative_eagle_topk * spec.speculative_num_steps,
+-        max_speculative_num_draft_tokens(),
+-    )
+-
+-
+ def make_abort_req(
+     req: Req, finished_reason: Optional[FinishReasonDict] = None
+ ) -> AbortReq:
+--- a/srt/model_executor/forward_batch_info.py
++++ b/srt/model_executor/forward_batch_info.py
+@@ -50,6 +50,9 @@
+     set_dp_buffer_len_from_batch,
+     set_is_extend_in_batch,
+     world_dp_gather_enabled,
++)
++from sglang.srt.managers.req_types import (
++    get_server_return_hidden_states_mode as get_server_return_hidden_states_mode,
+ )
+ from sglang.srt.model_executor.forward_batch_deepseek_mha_mixin import (
+     ForwardBatchDeepSeekMHAMixin,
+@@ -238,16 +241,6 @@
+ 
+     uneven_token_count = len(set(global_num_tokens)) > 1
+     return uneven_token_count
+-
+-
+-def get_server_return_hidden_states_mode() -> CaptureHiddenMode:
+-    features = get_exec().features
+-    mode = features.return_hidden_states_mode
+-    if mode == "last":
+-        return CaptureHiddenMode.LAST
+-    if mode == "full" or features.enable_return_hidden_states:
+-        return CaptureHiddenMode.FULL
+-    return CaptureHiddenMode.NULL
+ 
+ 
+ def get_required_capture_hidden_mode(
+--- a/srt/model_loader/__init__.py
++++ b/srt/model_loader/__init__.py
+@@ -8,16 +8,25 @@
+ 
+ from torch import nn
+ 
+-from sglang.srt.model_loader.loader import BaseModelLoader, get_model_loader
+-from sglang.srt.model_loader.utils import (
+-    get_architecture_class_name,
+-    get_model_architecture,
++from sglang._lazy_import import lazy_exports as _lazy_exports
++
++__getattr__ = _lazy_exports(
++    globals(),
++    BaseModelLoader="sglang.srt.model_loader.loader:BaseModelLoader",
++    get_model_loader="sglang.srt.model_loader.loader:get_model_loader",
++    get_architecture_class_name="sglang.srt.model_loader.utils:get_architecture_class_name",
++    get_model_architecture="sglang.srt.model_loader.utils:get_model_architecture",
+ )
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.configs.device_config import DeviceConfig
+     from sglang.srt.configs.load_config import LoadConfig
+     from sglang.srt.configs.model_config import ModelConfig
++    from sglang.srt.model_loader.loader import BaseModelLoader, get_model_loader
++    from sglang.srt.model_loader.utils import (
++        get_architecture_class_name,
++        get_model_architecture,
++    )
+ 
+ 
+ def get_model(
+@@ -26,6 +35,8 @@
+     load_config: LoadConfig,
+     device_config: DeviceConfig,
+ ) -> nn.Module:
++    from sglang.srt.model_loader.loader import get_model_loader
++
+     loader = get_model_loader(load_config, model_config)
+     return loader.load_model(
+         model_config=model_config,
+--- a/srt/models/unlimited_ocr_v2_support/chat.py
++++ b/srt/models/unlimited_ocr_v2_support/chat.py
+@@ -19,6 +19,7 @@
+ import orjson
+ from fastapi.responses import ORJSONResponse, StreamingResponse
+ 
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.configs.model_config import UNLIMITED_OCR_V2_ARCH
+ from sglang.srt.configs.unlimited_ocr import merge_mm_processor_kwargs
+ from sglang.srt.configs.unlimited_ocr_v2 import (
+@@ -36,15 +37,21 @@
+ from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
+ from sglang.srt.entrypoints.openai.utils import should_include_usage
+ from sglang.srt.environ import envs
+-from sglang.srt.models.unlimited_ocr_v2_support import (
+-    document_prefetch as uocr_doc_prefetch,
+-)
+ from sglang.srt.models.unlimited_ocr_v2_support import document_reuse as uocr_doc_reuse
+ from sglang.srt.models.unlimited_ocr_v2_support import document_split as doc_split
++from sglang.srt.models.unlimited_ocr_v2_support import (
++    window_params,
++)
+ from sglang.srt.runtime_context import get_mm, get_serving
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.entrypoints.openai.serving_chat import OpenAIServingChat
++
++
++__getattr__ = _lazy_exports(
++    globals(),
++    uocr_doc_prefetch="sglang.srt.models.unlimited_ocr_v2_support.document_prefetch",
++)
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -250,8 +257,8 @@
+     if after is not None:
+         sub.custom_params.update(
+             {
+-                uocr_doc_prefetch.KEY_AFTER: after,
+-                uocr_doc_prefetch.KEY_BUDGET: remaining,
++                window_params.KEY_AFTER: after,
++                window_params.KEY_BUDGET: remaining,
+             }
+         )
+     return sub
+--- a/srt/models/unlimited_ocr_v2_support/document_prefetch.py
++++ b/srt/models/unlimited_ocr_v2_support/document_prefetch.py
+@@ -32,7 +32,11 @@
+     forced_len,
+     req_state,
+ )
+-from sglang.srt.models.unlimited_ocr_v2_support.window_params import KEY_KEEP
++from sglang.srt.models.unlimited_ocr_v2_support.window_params import (
++    KEY_AFTER,
++    KEY_BUDGET,
++    KEY_KEEP,
++)
+ 
+ if TYPE_CHECKING:
+     from sglang.srt.managers.io_struct import AbortReq
+@@ -40,12 +44,6 @@
+     from sglang.srt.managers.schedule_batch import Req
+ 
+ logger = logging.getLogger(__name__)
+-
+-# custom_params key: rid of the window this one must wait for.
+-KEY_AFTER = "uocr_doc_after"
+-# custom_params key: this window's share of the document budget before the
+-# predecessor's completion tokens are subtracted.
+-KEY_BUDGET = "uocr_doc_budget"
+ 
+ 
+ def _after(req) -> Optional[str]:
+--- a/srt/models/unlimited_ocr_v2_support/window_params.py
++++ b/srt/models/unlimited_ocr_v2_support/window_params.py
+@@ -18,3 +18,8 @@
+ # window's first page, so the last own page's final image block holds the
+ # next page's opening as in a single-pass run. The window stops on its marker.
+ KEY_LOOKAHEAD = "uocr_doc_lookahead"
++# custom_params key: rid of the window this one must wait for.
++KEY_AFTER = "uocr_doc_after"
++# custom_params key: this window's share of the document budget before the
++# predecessor's completion tokens are subtracted.
++KEY_BUDGET = "uocr_doc_budget"
+--- a/srt/multimodal/processors/base_processor.py
++++ b/srt/multimodal/processors/base_processor.py
+@@ -666,6 +666,7 @@
+         audios=None,
+         processor=None,
+         processor_video_config: Optional[Dict[str, Any]] = None,
++        cpu_image: bool = False,
+         **kwargs,
+     ) -> dict:
+         """
+@@ -712,7 +713,7 @@
+             and isinstance(processor.image_processor, BaseImageProcessor)
+             and not self.disable_fast_image_processor
+         ):
+-            processor_device = self._fast_image_processor_device(processor)
++            processor_device = "cpu" if cpu_image else self._fast_image_processor_device(processor)
+             if processor_device is not None:
+                 kwargs["device"] = processor_device
+ 
+--- a/srt/multimodal/processors/qwen3_asr.py
++++ b/srt/multimodal/processors/qwen3_asr.py
+@@ -3,18 +3,13 @@
+ 
+ import torch
+ 
++from sglang.srt.configs.qwen3_asr import AUDIO_PLACEHOLDER, DEFAULT_ASR_PROMPT
+ from sglang.srt.managers.req_types import MultimodalProcessorOutput
+ from sglang.srt.models.qwen3_asr import Qwen3ASRForConditionalGeneration
+ from sglang.srt.multimodal.modality import Modality
+ from sglang.srt.multimodal.processors.base_processor import (
+     BaseMultimodalProcessor,
+     MultimodalSpecialTokens,
+-)
+-
+-AUDIO_PLACEHOLDER = "<|audio_start|><|audio_pad|><|audio_end|>"
+-
+-DEFAULT_ASR_PROMPT = (
+-    f"<|im_start|>user\n{AUDIO_PLACEHOLDER}<|im_end|>\n<|im_start|>assistant\n"
+ )
+ 
+ 
+--- a/srt/multimodal/processors/qwen_vl.py
++++ b/srt/multimodal/processors/qwen_vl.py
+@@ -8,33 +8,17 @@
+ 
+ import torch
+ from PIL import Image
+-from transformers import BaseImageProcessor
+-
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.environ import envs
+-from sglang.srt.layers.rotary_embedding import MRotaryEmbedding
++from sglang.srt.managers.multimodal_processor import QWEN_VL_MODEL_MODULES
+ from sglang.srt.managers.req_types import MultimodalDataItem, MultimodalProcessorOutput
+-from sglang.srt.models.cosmos3 import Cosmos3ForConditionalGeneration
+-from sglang.srt.models.interns2_mobius import (
+-    InternS2MobiusForConditionalGeneration,
+-)
+-from sglang.srt.models.interns2preview import InternS2PreviewForConditionalGeneration
+-from sglang.srt.models.qwen2_5_vl import Qwen2_5_VLForConditionalGeneration
+-from sglang.srt.models.qwen2_vl import Qwen2VLForConditionalGeneration
+-from sglang.srt.models.qwen3_5 import (
+-    Qwen3_5ForConditionalGeneration,
+-    Qwen3_5MoeForConditionalGeneration,
+-)
+-from sglang.srt.models.qwen3_5_mtp import Qwen3_5ForCausalLMMTP
+-from sglang.srt.models.qwen3_omni_moe import Qwen3OmniMoeForConditionalGeneration
+-from sglang.srt.models.qwen3_vl import Qwen3VLForConditionalGeneration
+-from sglang.srt.models.qwen3_vl_moe import Qwen3VLMoeForConditionalGeneration
+-from sglang.srt.models.qwen4_exp import Qwen4ExpForConditionalGeneration
+ from sglang.srt.multimodal.cache import resolve_multimodal_item_hash
+ from sglang.srt.multimodal.media_artifacts.base import (
+     MediaArtifactCacheMixin,
+     MediaArtifactInput,
+ )
+ from sglang.srt.multimodal.modality import Modality
++from sglang.srt.multimodal.mrope_rope_index import get_rope_index
+ from sglang.srt.multimodal.processors.base_processor import (
+     BaseMultimodalProcessor as SGLangBaseProcessor,
+ )
+@@ -57,6 +41,28 @@
+ )
+ from sglang.srt.runtime_context import get_mm, get_parallel
+ from sglang.srt.utils import cpu_has_amx_support, is_cpu
++from transformers import BaseImageProcessor
++
++# The tokenizer selects by architecture name. Resolve the model classes only
++# for callers of the legacy class-based processor registry.
++
++
++__getattr__ = _lazy_exports(
++    globals(),
++    MRotaryEmbedding="sglang.srt.layers.rotary_embedding:MRotaryEmbedding",
++    **{
++        name: f"sglang.srt.models.{module}:{name}"
++        for name, module in QWEN_VL_MODEL_MODULES.items()
++    },
++)
++
++
++class _ModelClasses:
++    def __get__(self, instance, owner):
++        classes = [__getattr__(name) for name in QWEN_VL_MODEL_MODULES]
++        QwenVLImageProcessor.models = classes
++        return classes
++
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -98,12 +104,11 @@
+         )
+ 
+ 
+-_is_cpu_amx_available = cpu_has_amx_support()
+ _is_cpu = is_cpu()
++_is_cpu_amx_available = _is_cpu and cpu_has_amx_support()
+ if _is_cpu and _is_cpu_amx_available:
+     try:
+         import transformers
+-
+         from sglang.srt.layers.amx_utils import fast_preprocess_cpu
+ 
+         transformers.models.qwen2_vl.image_processing_qwen2_vl_fast.Qwen2VLImageProcessorFast._preprocess = fast_preprocess_cpu
+@@ -206,20 +211,11 @@
+     # Requests that bypass the chunked artifact path still fall back to CPU
+     # instead of failing with a 500 when GPU preprocessing runs out of memory.
+     retry_on_cpu_after_gpu_oom = True
+-    models = [
+-        Qwen2VLForConditionalGeneration,
+-        Qwen2_5_VLForConditionalGeneration,
+-        Qwen3VLForConditionalGeneration,
+-        Qwen3VLMoeForConditionalGeneration,
+-        Qwen3_5ForConditionalGeneration,
+-        Qwen3_5MoeForConditionalGeneration,
+-        Qwen3_5ForCausalLMMTP,
+-        InternS2PreviewForConditionalGeneration,
+-        InternS2MobiusForConditionalGeneration,
+-        Qwen3OmniMoeForConditionalGeneration,
+-        Cosmos3ForConditionalGeneration,
+-        Qwen4ExpForConditionalGeneration,
+-    ]
++    models = _ModelClasses()
++
++    @property
++    def supports_cpu_image_warmup(self):
++        return get_mm().mm_feature_transport == "cpu"
+ 
+     def __init__(self, hf_config, server_args, _processor, *args, **kwargs):
+         self.model_type = hf_config.model_type
+@@ -382,7 +378,7 @@
+         )
+ 
+         input_ids_tensor = torch.tensor(input_ids, dtype=torch.long).unsqueeze(0)
+-        mrope_positions, mrope_position_delta = MRotaryEmbedding.get_rope_index(
++        mrope_positions, mrope_position_delta = get_rope_index(
+             spatial_merge_size=self._spatial_merge_size,
+             image_token_id=self.mm_tokens.image_token_id,
+             video_token_id=self.mm_tokens.video_token_id,
+@@ -599,7 +595,7 @@
+             )
+         assert all(isinstance(modality, Modality) for modality in modality_list)
+ 
+-        mrope_positions, mrope_position_delta = MRotaryEmbedding.get_rope_index(
++        mrope_positions, mrope_position_delta = get_rope_index(
+             spatial_merge_size=self._spatial_merge_size,
+             image_token_id=self.mm_tokens.image_token_id,
+             video_token_id=self.mm_tokens.video_token_id,
+@@ -990,6 +986,7 @@
+         input_text,
+         request_obj,
+         *args,
++        cpu_image: bool = False,
+         **kwargs,
+     ):
+         entry_time = time.perf_counter()
+@@ -1013,7 +1010,7 @@
+ 
+         preprocess_time = time.perf_counter()
+ 
+-        processor_kwargs = {}
++        processor_kwargs = {"cpu_image": True} if cpu_image else {}
+         processor_video_config = _get_processor_video_config(
+             self.video_config, video_metadata
+         )
+@@ -1107,7 +1104,7 @@
+                     device=input_ids.device,
+                 )
+         if mrope_result is None:
+-            mrope_result = MRotaryEmbedding.get_rope_index(
++            mrope_result = get_rope_index(
+                 spatial_merge_size=self._spatial_merge_size,
+                 image_token_id=self.mm_tokens.image_token_id,
+                 video_token_id=self.mm_tokens.video_token_id,
+@@ -1162,6 +1159,12 @@
+         *args,
+         **kwargs,
+     ):
++        options = getattr(request_obj, "mm_processor_kwargs", None)
++        if isinstance(options, dict) and options.get("image_processor_device") == "cpu":
++            # A device override must not reuse normal-device cached artifacts.
++            return await self._process_mm_data_uncached(
++                image_data, input_text, request_obj, *args, **kwargs, cpu_image=True
++            )
+         if (
+             not image_data
+             or request_obj.video_data
+--- a/srt/platforms/__init__.py
++++ b/srt/platforms/__init__.py
+@@ -13,10 +13,12 @@
+ import logging
+ import os
+ import pkgutil
++from functools import lru_cache
+ from importlib.metadata import entry_points
+ 
+ import torch
+ 
++from sglang._lazy_import import lazy_exports as _lazy_exports
+ from sglang.srt.environ import envs
+ from sglang.srt.platforms.cpu import CpuSRTPlatform
+ from sglang.srt.platforms.cuda import CudaSRTPlatform
+@@ -212,14 +214,37 @@
+     return cls
+ 
+ 
++@lru_cache(maxsize=1)
++def _has_platform_plugins() -> bool:
++    return bool(entry_points(group=PLATFORM_PLUGINS_GROUP))
++
++
++def is_out_of_tree_platform() -> bool:
++    # Built-in devices share the in-tree registration path. Inspecting an
++    # operator schema in a frontend process need not identify its accelerator.
++    if _current_platform is None and not (
++        envs.SGLANG_PLATFORM.get() or _has_platform_plugins()
++    ):
++        return False
++    return get_current_platform().is_out_of_tree()
++
++
++def reexport_current_platform(namespace):
++    return _lazy_exports(namespace, current_platform=__name__ + ":current_platform")
++
++
++def get_current_platform() -> SRTPlatform:
++    global _current_platform
++    if _current_platform is None:
++        _current_platform = _resolve_platform()
++    return _current_platform
++
++
+ current_platform: SRTPlatform
+ 
+ 
+ def __getattr__(name: str):
+     """Lazy initialization of current_platform on first access."""
+     if name == "current_platform":
+-        global _current_platform
+-        if _current_platform is None:
+-            _current_platform = _resolve_platform()
+-        return _current_platform
++        return get_current_platform()
+     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+--- a/srt/platforms/sail.py
++++ b/srt/platforms/sail.py
+@@ -19,7 +19,12 @@
+ @lru_cache(maxsize=1)
+ def is_sail_available() -> bool:
+     """Return True when the local device is a T-HEAD SAIL (device name holds "ZW")."""
+-    return bool(torch.cuda.is_available() and _ZW_TAG in torch.cuda.get_device_name())
++    from sglang.srt.utils.device import get_device_name
++
++    if not torch.cuda.is_available():
++        return False
++    name = torch.cuda.get_device_name() if torch.cuda.is_initialized() else get_device_name()
++    return _ZW_TAG in name
+ 
+ 
+ class SailDeviceMixin(CudaDeviceMixin):
+--- a/srt/rust_server/parity.py
++++ b/srt/rust_server/parity.py
+@@ -52,7 +52,7 @@
+     (_SRT / "rust_server/server.py", None),
+     (_SRT / "rust_server/multimodal.py", None),
+     (_SRT / "observability/metrics_collector.py", ("tokenizer_metric_labels",)),
+-    (_SRT / "managers/utils.py", ("compute_num_reserved_tokens",)),
++    (_SRT / "managers/req_types.py", ("compute_num_reserved_tokens",)),
+ )
+ 
+ # Python-frontend reads Rust-server mode ignores on purpose: no effect on
+--- a/srt/utils/custom_op.py
++++ b/srt/utils/custom_op.py
+@@ -9,9 +9,11 @@
+ from torch.library import Library
+ 
+ from sglang.kernels.kernel_api_logging import _KERNEL_API_LOG_LEVEL, debug_torch_op
+-from sglang.srt.platforms import current_platform
++from sglang.srt import platforms as _platforms
+ from sglang.srt.utils.common import is_mlu
+ from sglang.srt.utils.device import is_musa, is_npu, is_xpu
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ __all__ = [
+     "register_custom_op",
+@@ -453,7 +455,7 @@
+ 
+     try:
+         my_lib.define(op_name + schema_str)
+-        if is_npu() or current_platform.is_out_of_tree():
++        if is_npu() or _platforms.is_out_of_tree_platform():
+             # https://github.com/sgl-project/sglang/pull/12287/files#r2499583982
+             # Out-of-tree devices are torch PrivateUse1 backends too.
+             my_lib.impl(op_name, op_func, "PrivateUse1")
+--- a/srt/utils/device.py
++++ b/srt/utils/device.py
+@@ -32,10 +32,12 @@
+ import psutil
+ import torch
+ 
++from sglang.srt import platforms as _platforms
+ from sglang.srt.environ import envs
+-from sglang.srt.platforms import current_platform
+ from sglang.srt.runtime_context import get_platform
+ from sglang.srt.utils.common import check_pkg_version_at_least, get_bool_env_var, is_mlu
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -249,7 +251,9 @@
+ 
+ @lru_cache(maxsize=1)
+ def is_sail() -> bool:
+-    return torch.cuda.is_available() and "ZW" in torch.cuda.get_device_name()
++    from sglang.srt.platforms.sail import is_sail_available
++
++    return is_sail_available()
+ 
+ 
+ def is_float4_e2m1fn_x2(dtype) -> bool:
+@@ -587,14 +591,14 @@
+             )
+             free_gpu_memory = min(psutil.virtual_memory().available, metal_headroom)
+     else:
+-        if not current_platform.is_out_of_tree():
++        if not _platforms.current_platform.is_out_of_tree():
+             raise ValueError(
+                 f"Unsupported device type: {device!r}. "
+                 "If this is an OOT platform, ensure it is properly registered "
+                 "via the 'sglang.platform_plugins' entry point."
+             )
+-        total_mem = current_platform.get_device_total_memory(gpu_id)
+-        used_mem = current_platform.get_current_memory_usage()
++        total_mem = _platforms.current_platform.get_device_total_memory(gpu_id)
++        used_mem = _platforms.current_platform.get_current_memory_usage()
+         free_gpu_memory = total_mem - used_mem
+ 
+     if distributed:
+@@ -612,7 +616,7 @@
+     # bounce buffer, so host staging is pageable there.
+     if is_confidential_compute():
+         return False
+-    return current_platform.is_pin_memory_available(device)
++    return _platforms.current_platform.is_pin_memory_available(device)
+ 
+ 
+ def async_h2d(args: List, *, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
+@@ -709,9 +713,9 @@
+     # Every platform declaring capabilities.graph_capture calls
+     # device_module.is_current_stream_capturing() during capture, except CPU,
+     # whose graph runner compiles instead of capturing a stream.
+-    if device.type != current_platform.device_type or device.type == "cpu":
+-        return False
+-    if not current_platform.capabilities.graph_capture:
++    if device.type != _platforms.current_platform.device_type or device.type == "cpu":
++        return False
++    if not _platforms.current_platform.capabilities.graph_capture:
+         return False
+     return torch.get_device_module(device).is_current_stream_capturing()
+ 
+@@ -755,45 +759,45 @@
+         )
+ 
+ 
+-def _get_device_sm_via_nvml() -> Optional[int]:
+-    # Compute capability of torch device 0, read while torch.cuda stays
+-    # uninitialized; None when NVML cannot answer and the caller falls back.
++def _nvml_device_query(device_id, query):
++    """Read a host-side property for a visible CUDA ordinal, if NVML supports it."""
+     try:
+         import pynvml
+-    except ImportError:
+-        logger.debug("get_device_sm: pynvml is not installed, using torch.cuda")
+-        return None
+-    # Private torch API, read defensively: it maps the torch ordinal to the NVML
+-    # index under CUDA_VISIBLE_DEVICES / MIG; absent or failing -> fall back.
+-    getter = getattr(torch.cuda, "_get_nvml_device_index", None)
+-    if getter is None:
+-        logger.debug(
+-            "get_device_sm: torch.cuda._get_nvml_device_index is missing, "
+-            "using torch.cuda"
+-        )
+-        return None
+-    try:
+-        idx = getter(0)
+-    except Exception:
+-        logger.debug(
+-            "get_device_sm: torch.cuda._get_nvml_device_index(0) failed, "
+-            "using torch.cuda",
+-            exc_info=True,
+-        )
+-        return None
+-    try:
++
++        index = torch.cuda._get_nvml_device_index(device_id)
+         pynvml.nvmlInit()
+         try:
+-            handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
+-            major, minor = pynvml.nvmlDeviceGetCudaComputeCapability(handle)
++            handle = pynvml.nvmlDeviceGetHandleByIndex(index)
++            return getattr(pynvml, query)(handle)
+         finally:
+             pynvml.nvmlShutdown()
+-        return major * 10 + minor
+     except Exception:
+-        logger.debug(
+-            "get_device_sm: NVML query failed, using torch.cuda", exc_info=True
+-        )
++        logger.debug("NVML %s failed for CUDA device %s", query, device_id, exc_info=True)
+         return None
++
++
++def _cuda_driver_device_query(device_id, method, *args):
++    # MIG ordinals and hosts without NVML may still have a CUDA driver.
++    # These cuDevice* queries do not retain a primary context.
++    try:
++        driver = get_cuda_driver_bindings()
++        (status,) = driver.cuInit(0)
++        if status == 0:
++            status, device = driver.cuDeviceGet(device_id)
++            if status == 0:
++                status, *values = getattr(driver, method)(*args, device)
++                if status == 0:
++                    return tuple(values)
++    except (ImportError, AttributeError, RuntimeError, OSError):
++        logger.debug("CUDA driver %s unavailable", method, exc_info=True)
++    return None
++
++
++def _cuda_capability_without_context(device_id):
++    capability = _nvml_device_query(device_id, "nvmlDeviceGetCudaComputeCapability")
++    if capability is None and is_cuda():
++        capability = _cuda_driver_device_query(device_id, "cuDeviceComputeCapability")
++    return capability
+ 
+ 
+ def get_device_sm():
+@@ -801,16 +805,16 @@
+         # Called at import time (e.g. by the DeepGEMM configurer): initializing
+         # torch.cuda here would create a context and poison fork() startup.
+         if not is_musa() and not torch.cuda.is_initialized():
+-            sm = _get_device_sm_via_nvml()
+-            if sm is not None:
+-                return sm
++            capability = _cuda_capability_without_context(0)
++            if capability is not None:
++                return capability[0] * 10 + capability[1]
+         major, minor = torch.cuda.get_device_capability()
+         return major * 10 + minor
+     return 0
+ 
+ 
+ def _cuda_mem_fallback(reason: str) -> int:
+-    """Fallback to torch.cuda.mem_get_info() and return total GPU memory in MiB.
++    """Return the minimum visible device capacity in MiB when nvidia-smi fails.
+ 
+     Queries all visible CUDA devices and returns the minimum total memory,
+     consistent with the nvidia-smi path that takes min(memory_values).
+@@ -827,11 +831,14 @@
+             raise RuntimeError(f"{reason} No CUDA devices found via torch.cuda.")
+         memory_values = []
+         for i in range(device_count):
+-            total = torch.cuda.mem_get_info(i)[1] // 1024 // 1024  # unit: MiB
+-            memory_values.append(total)
++            total = None
++            if is_cuda() and not torch.cuda.is_initialized():
++                total = _cuda_driver_device_query(i, "cuDeviceTotalMem")
++            total_bytes = total[0] if total is not None else torch.cuda.mem_get_info(i)[1]
++            memory_values.append(total_bytes // (1024 * 1024))
+         result = min(memory_values)
+         logger.warning(
+-            f"{reason} Falling back to torch.cuda.mem_get_info(). "
++            f"{reason} Querying visible device capacities directly. "
+             f"Reported total GPU memory per device (MiB): {memory_values}, "
+             f"using min: {result} MiB."
+         )
+@@ -1038,8 +1045,8 @@
+ 
+ def get_device_memory_capacity(device: str = None):
+     # OOT platforms provide their own memory query via the platform class.
+-    if current_platform.is_out_of_tree():
+-        mem_bytes = current_platform.get_device_total_memory()
++    if _platforms.current_platform.is_out_of_tree():
++        mem_bytes = _platforms.current_platform.get_device_total_memory()
+         if mem_bytes:
+             return mem_bytes / (1 << 20)  # bytes -> MiB
+         return None
+@@ -1076,6 +1083,14 @@
+         return torch.mlu.get_device_name(device_id)
+ 
+     if (hasattr(torch, "cuda") and torch.cuda.is_available()) or is_musa():
++        if is_cuda() and not torch.cuda.is_initialized():
++            name = _nvml_device_query(device_id, "nvmlDeviceGetName")
++            if name is None:
++                result = _cuda_driver_device_query(device_id, "cuDeviceGetName", 256)
++                if result is not None:
++                    name = result[0].rstrip(b"\0")
++            if name is not None:
++                return name.decode() if isinstance(name, bytes) else name
+         return torch.cuda.get_device_name(device_id)
+ 
+     if hasattr(torch, "xpu") and torch.xpu.is_available():
+@@ -1099,7 +1114,7 @@
+     by NVML: the GPU has completed NVLink fabric registration."""
+     if not (hasattr(torch, "cuda") and torch.cuda.is_available()):
+         return False
+-    name = (torch.cuda.get_device_name(0) or "").upper()
++    name = (get_device_name(0) or "").upper()
+     if any(tag in name for tag in ("GB200", "GB300")):
+         return True
+     from sglang.srt.utils.cuda_vmm_utils import is_gpu_fabric_ready
+@@ -1178,7 +1193,7 @@
+         return "mps:{}".format(device_id)
+ 
+     try:
+-        return current_platform.get_device(device_id)
++        return _platforms.current_platform.get_device(device_id)
+     except Exception:
+         raise RuntimeError(
+             "No accelerator (CUDA, XPU, HPU, NPU, MUSA, MPS, MLU) or platform plugin is available."
+@@ -1235,6 +1250,10 @@
+ def get_device_capability(device_id: int = 0) -> Tuple[int, int]:
+     major, minor = None, None
+     if (hasattr(torch, "cuda") and torch.cuda.is_available()) or is_musa():
++        if is_cuda() and not torch.cuda.is_initialized():
++            capability = _cuda_capability_without_context(device_id)
++            if capability is not None:
++                return tuple(capability)
+         major, minor = torch.cuda.get_device_capability(device_id)
+ 
+     if hasattr(torch, "xpu") and torch.xpu.is_available():
+@@ -1260,8 +1279,8 @@
+ 
+ def get_compiler_backend(mode=None) -> str:
+     # OOT platforms provide their own compile backend.
+-    if current_platform.is_out_of_tree():
+-        return current_platform.get_compile_backend(mode)
++    if _platforms.current_platform.is_out_of_tree():
++        return _platforms.current_platform.get_compile_backend(mode)
+ 
+     if hasattr(torch, "mps") and torch.mps.is_available():
+         # MPS has no SGLang graph runner.
+@@ -1427,7 +1446,7 @@
+         yield gpu_id
+         return
+ 
+-    with current_platform.reindex_device_id(gpu_id) as reindexed_device_id:
++    with _platforms.current_platform.reindex_device_id(gpu_id) as reindexed_device_id:
+         yield reindexed_device_id
+ 
+ 
+--- a/srt/utils/log_utils.py
++++ b/srt/utils/log_utils.py
+@@ -262,9 +262,10 @@
+         logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
+ 
+     if is_flashinfer_available():
+-        from flashinfer.jit.core import logger as flashinfer_logger
+-
+-        flashinfer_logger.setLevel(logging.ERROR)
++        # FlashInfer constructs its own logger and probes CUDA when imported.
++        os.environ["FLASHINFER_LOGGING_LEVEL"] = "error"
++        if core := sys.modules.get("flashinfer.jit.core"):
++            core.logger.setLevel(logging.ERROR)
+ 
+ 
+ @functools.lru_cache(None)
+--- a/srt/utils/triton_utils.py
++++ b/srt/utils/triton_utils.py
+@@ -21,9 +21,11 @@
+ 
+ import triton
+ 
++from sglang.srt import platforms as _platforms
+ from sglang.srt.environ import envs
+-from sglang.srt.platforms import current_platform
+ from sglang.srt.utils.device import is_cuda
++
++__getattr__ = _platforms.reexport_current_platform(globals())
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -36,7 +38,7 @@
+ 
+ 
+ def support_triton(backend: str) -> bool:
+-    return current_platform.capabilities.supports_triton and backend not in [
++    return _platforms.current_platform.capabilities.supports_triton and backend not in [
+         "torch_native",
+         "intel_amx",
+     ]

@@ -1,0 +1,596 @@
+{
+ "suite": "poster_clean_r_shift_ablation",
+ "steps": 0,
+ "tokens": 0,
+ "recipe_guard_warn": true,
+ "students": {
+  "rs_d128_s4_r1": {
+   "effH": 1.0,
+   "deadH": 0,
+   "min_share": 1.0,
+   "max_share": 1.0,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.36987,
+     "m1024": 0.89614,
+     "m2048": 0.94872,
+     "m3072": 0.97011,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.43674,
+     "m1024": 0.84388,
+     "m2048": 0.90574,
+     "m3072": 0.93401,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.70572,
+     "m1024": 0.69287,
+     "m2048": 0.77006,
+     "m3072": 0.81084,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s4_r2": {
+   "effH": 1.4788,
+   "deadH": 0,
+   "min_share": 0.48123,
+   "max_share": 0.51877,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.35162,
+     "m1024": 0.89774,
+     "m2048": 0.94984,
+     "m3072": 0.97094,
+     "effH": 1.4962,
+     "deadH": 0,
+     "min_share": 0.48448,
+     "max_share": 0.51552,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.41485,
+     "m1024": 0.84663,
+     "m2048": 0.90805,
+     "m3072": 0.93597,
+     "effH": 1.488,
+     "deadH": 0,
+     "min_share": 0.48235,
+     "max_share": 0.51765,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.66988,
+     "m1024": 0.69814,
+     "m2048": 0.77487,
+     "m3072": 0.81522,
+     "effH": 1.4788,
+     "deadH": 0,
+     "min_share": 0.48123,
+     "max_share": 0.51877,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s4_r4": {
+   "effH": 2.6616,
+   "deadH": 1,
+   "min_share": 0.22117,
+   "max_share": 0.29039,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.33257,
+     "m1024": 0.89945,
+     "m2048": 0.95096,
+     "m3072": 0.97173,
+     "effH": 2.7346,
+     "deadH": 1,
+     "min_share": 0.2203,
+     "max_share": 0.28755,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.39233,
+     "m1024": 0.84893,
+     "m2048": 0.90982,
+     "m3072": 0.93743,
+     "effH": 2.7027,
+     "deadH": 1,
+     "min_share": 0.22083,
+     "max_share": 0.28906,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.63847,
+     "m1024": 0.70262,
+     "m2048": 0.77905,
+     "m3072": 0.81916,
+     "effH": 2.6616,
+     "deadH": 1,
+     "min_share": 0.22117,
+     "max_share": 0.29039,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s4_r8": {
+   "effH": 4.0294,
+   "deadH": 3,
+   "min_share": 0.08049,
+   "max_share": 0.15826,
+   "recipe_guard_warn": true,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.3227,
+     "m1024": 0.90024,
+     "m2048": 0.95145,
+     "m3072": 0.97204,
+     "effH": 4.1993,
+     "deadH": 3,
+     "min_share": 0.08525,
+     "max_share": 0.15949,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-65536": {
+     "kl": 0.3797,
+     "m1024": 0.85077,
+     "m2048": 0.91129,
+     "m3072": 0.93864,
+     "effH": 4.1328,
+     "deadH": 3,
+     "min_share": 0.0835,
+     "max_share": 0.1584,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-131072": {
+     "kl": 0.60519,
+     "m1024": 0.70858,
+     "m2048": 0.78473,
+     "m3072": 0.82442,
+     "effH": 4.0294,
+     "deadH": 3,
+     "min_share": 0.08049,
+     "max_share": 0.15826,
+     "recipe_guard_warn": true
+    }
+   }
+  },
+  "rs_d128_s4_r16": {
+   "effH": 6.6135,
+   "deadH": 8,
+   "min_share": 0.03614,
+   "max_share": 0.08539,
+   "recipe_guard_warn": true,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.3106,
+     "m1024": 0.90132,
+     "m2048": 0.95211,
+     "m3072": 0.97248,
+     "effH": 7.0535,
+     "deadH": 7,
+     "min_share": 0.0391,
+     "max_share": 0.08355,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-65536": {
+     "kl": 0.36509,
+     "m1024": 0.85236,
+     "m2048": 0.9125,
+     "m3072": 0.9396,
+     "effH": 6.8873,
+     "deadH": 8,
+     "min_share": 0.03793,
+     "max_share": 0.08457,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-131072": {
+     "kl": 0.59022,
+     "m1024": 0.71028,
+     "m2048": 0.78612,
+     "m3072": 0.82557,
+     "effH": 6.6135,
+     "deadH": 8,
+     "min_share": 0.03614,
+     "max_share": 0.08539,
+     "recipe_guard_warn": true
+    }
+   }
+  },
+  "rs_d128_s0_r2": {
+   "effH": 1.3602,
+   "deadH": 1,
+   "min_share": 0.44722,
+   "max_share": 0.55278,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.16456,
+     "m1024": 0.9125,
+     "m2048": 0.95795,
+     "m3072": 0.97591,
+     "effH": 1.3601,
+     "deadH": 1,
+     "min_share": 0.44739,
+     "max_share": 0.55261,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.19636,
+     "m1024": 0.86854,
+     "m2048": 0.92307,
+     "m3072": 0.94714,
+     "effH": 1.3574,
+     "deadH": 1,
+     "min_share": 0.44675,
+     "max_share": 0.55325,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.3597,
+     "m1024": 0.7449,
+     "m2048": 0.81716,
+     "m3072": 0.85353,
+     "effH": 1.3602,
+     "deadH": 1,
+     "min_share": 0.44722,
+     "max_share": 0.55278,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s1_r2": {
+   "effH": 1.3928,
+   "deadH": 1,
+   "min_share": 0.47906,
+   "max_share": 0.52094,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.22639,
+     "m1024": 0.9077,
+     "m2048": 0.95524,
+     "m3072": 0.97422,
+     "effH": 1.404,
+     "deadH": 1,
+     "min_share": 0.48047,
+     "max_share": 0.51953,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.27094,
+     "m1024": 0.86063,
+     "m2048": 0.9175,
+     "m3072": 0.94292,
+     "effH": 1.3968,
+     "deadH": 1,
+     "min_share": 0.4791,
+     "max_share": 0.5209,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.48759,
+     "m1024": 0.7243,
+     "m2048": 0.79839,
+     "m3072": 0.83655,
+     "effH": 1.3928,
+     "deadH": 1,
+     "min_share": 0.47906,
+     "max_share": 0.52094,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s2_r2": {
+   "effH": 1.4303,
+   "deadH": 1,
+   "min_share": 0.48725,
+   "max_share": 0.51275,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.26952,
+     "m1024": 0.90399,
+     "m2048": 0.95308,
+     "m3072": 0.97286,
+     "effH": 1.4483,
+     "deadH": 1,
+     "min_share": 0.48656,
+     "max_share": 0.51344,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.31953,
+     "m1024": 0.85538,
+     "m2048": 0.91373,
+     "m3072": 0.94004,
+     "effH": 1.4385,
+     "deadH": 1,
+     "min_share": 0.48806,
+     "max_share": 0.51194,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.55331,
+     "m1024": 0.71454,
+     "m2048": 0.78925,
+     "m3072": 0.82806,
+     "effH": 1.4303,
+     "deadH": 1,
+     "min_share": 0.48725,
+     "max_share": 0.51275,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s3_r2": {
+   "effH": 1.4916,
+   "deadH": 0,
+   "min_share": 0.49348,
+   "max_share": 0.50652,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.31104,
+     "m1024": 0.90012,
+     "m2048": 0.95079,
+     "m3072": 0.97141,
+     "effH": 1.5097,
+     "deadH": 0,
+     "min_share": 0.49497,
+     "max_share": 0.50503,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.36778,
+     "m1024": 0.85035,
+     "m2048": 0.90998,
+     "m3072": 0.93708,
+     "effH": 1.5007,
+     "deadH": 0,
+     "min_share": 0.49444,
+     "max_share": 0.50556,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.60922,
+     "m1024": 0.70729,
+     "m2048": 0.7821,
+     "m3072": 0.82112,
+     "effH": 1.4916,
+     "deadH": 0,
+     "min_share": 0.49348,
+     "max_share": 0.50652,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s0_r1": {
+   "effH": 1.0,
+   "deadH": 0,
+   "min_share": 1.0,
+   "max_share": 1.0,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.18349,
+     "m1024": 0.91089,
+     "m2048": 0.95678,
+     "m3072": 0.97502,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.21914,
+     "m1024": 0.866,
+     "m2048": 0.92093,
+     "m3072": 0.94531,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.39663,
+     "m1024": 0.73972,
+     "m2048": 0.81238,
+     "m3072": 0.84917,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 1.0,
+     "max_share": 1.0,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s0_r8": {
+   "effH": 3.2862,
+   "deadH": 4,
+   "min_share": 0.08976,
+   "max_share": 0.14916,
+   "recipe_guard_warn": true,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.13233,
+     "m1024": 0.91477,
+     "m2048": 0.9594,
+     "m3072": 0.97691,
+     "effH": 3.3381,
+     "deadH": 4,
+     "min_share": 0.0912,
+     "max_share": 0.15125,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-65536": {
+     "kl": 0.15827,
+     "m1024": 0.87207,
+     "m2048": 0.92575,
+     "m3072": 0.9493,
+     "effH": 3.3018,
+     "deadH": 4,
+     "min_share": 0.09084,
+     "max_share": 0.1512,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-131072": {
+     "kl": 0.29823,
+     "m1024": 0.75352,
+     "m2048": 0.82485,
+     "m3072": 0.86055,
+     "effH": 3.2862,
+     "deadH": 4,
+     "min_share": 0.08976,
+     "max_share": 0.14916,
+     "recipe_guard_warn": true
+    }
+   }
+  },
+  "rs_d128_s0_r16": {
+   "effH": 5.04,
+   "deadH": 10,
+   "min_share": 0.0358,
+   "max_share": 0.09651,
+   "recipe_guard_warn": true,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.12165,
+     "m1024": 0.91551,
+     "m2048": 0.95984,
+     "m3072": 0.9772,
+     "effH": 5.1522,
+     "deadH": 9,
+     "min_share": 0.03597,
+     "max_share": 0.09396,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-65536": {
+     "kl": 0.14595,
+     "m1024": 0.87319,
+     "m2048": 0.9265,
+     "m3072": 0.94984,
+     "effH": 5.0802,
+     "deadH": 9,
+     "min_share": 0.03587,
+     "max_share": 0.09458,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-131072": {
+     "kl": 0.28613,
+     "m1024": 0.75495,
+     "m2048": 0.82577,
+     "m3072": 0.8612,
+     "effH": 5.04,
+     "deadH": 10,
+     "min_share": 0.0358,
+     "max_share": 0.09651,
+     "recipe_guard_warn": true
+    }
+   }
+  },
+  "rs_d128_s4_r1_relu": {
+   "effH": 1.0,
+   "deadH": 0,
+   "min_share": 0.90625,
+   "max_share": 0.90625,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.97163,
+     "m1024": 0.79079,
+     "m2048": 0.84256,
+     "m3072": 0.86647,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 0.875,
+     "max_share": 0.875,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 1.18119,
+     "m1024": 0.71225,
+     "m2048": 0.77292,
+     "m3072": 0.80335,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 0.89062,
+     "max_share": 0.89062,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 2.06926,
+     "m1024": 0.50455,
+     "m2048": 0.57647,
+     "m3072": 0.61753,
+     "effH": 1.0,
+     "deadH": 0,
+     "min_share": 0.90625,
+     "max_share": 0.90625,
+     "recipe_guard_warn": false
+    }
+   }
+  },
+  "rs_d128_s4_r16_relu": {
+   "effH": 7.9095,
+   "deadH": 8,
+   "min_share": 0.04965,
+   "max_share": 0.07592,
+   "recipe_guard_warn": true,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.3414,
+     "m1024": 0.89889,
+     "m2048": 0.95042,
+     "m3072": 0.97125,
+     "effH": 7.9149,
+     "deadH": 8,
+     "min_share": 0.04932,
+     "max_share": 0.07588,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-65536": {
+     "kl": 0.40202,
+     "m1024": 0.84872,
+     "m2048": 0.90947,
+     "m3072": 0.93699,
+     "effH": 7.922,
+     "deadH": 8,
+     "min_share": 0.04949,
+     "max_share": 0.07583,
+     "recipe_guard_warn": true
+    },
+    "val-swesmith-131072": {
+     "kl": 0.66292,
+     "m1024": 0.70016,
+     "m2048": 0.77655,
+     "m3072": 0.81651,
+     "effH": 7.9095,
+     "deadH": 8,
+     "min_share": 0.04965,
+     "max_share": 0.07592,
+     "recipe_guard_warn": true
+    }
+   }
+  }
+ }
+}

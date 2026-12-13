@@ -1,0 +1,15 @@
+# Training / offline-evaluation environment (indexer training, ablation suites, coverage evaluation). Python 3.12.
+# Install the CUDA build of torch for your host first, then:  pip install -r envs/requirements-training.txt
+torch==2.13.0
+triton==3.7.1
+transformers==5.12.1
+flash-linear-attention
+safetensors==0.8.0
+huggingface-hub==1.33.0
+datasets
+tokenizers==0.22.2
+numpy==2.3.5
+zstandard==0.25.0
+requests>=2.32,<3
+pytest
+ai2-olmo-core==3.0.0

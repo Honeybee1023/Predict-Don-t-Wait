@@ -1,0 +1,96 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #11: Fix mamba_branching_seqlen Double-Miss on Recompute Prefill
+# Motivation:
+#   When a request hits a mid-sequence prefix-cache miss (e.g., BPE drift or
+#   edited prefix in a 20K multi-turn conversation, or a new branch off an
+#   earlier tombstone), match_prefix() rolls back the usable Mamba prefix to
+#   the last live checkpoint and sets `req.mamba_branching_seqlen` to the
+#   chunk-aligned Full-KV hit (`mamba_component.py:157-171`,
+#   `mamba_radix_cache.py:1152-1160`).
+#
+#   In `ScheduleBatch._mamba_radix_cache_v2_req_prepare_for_extend()`
+#   (`schedule_batch.py:2616-2632`), SGLang tracks at most one Mamba state per
+#   request per extend pass, and unconditionally replaces the end-of-prefill
+#   checkpoint (`mamba_track_seqlen_aligned`) with `req.mamba_branching_seqlen`.
+#   After prefill, `cache_unfinished_req()` commits only up to
+#   `mamba_branching_seqlen` and clears `req.mamba_last_track_seqlen = None`.
+#   If Turn k then decodes fewer than `mamba_track_interval` (default 256)
+#   tokens without crossing a decode track boundary, `cache_finished_req()`
+#   inserts nothing and frees the entire recomputed tail
+#   `[mamba_branching_seqlen .. end_of_prefill]`. Turn k+1 therefore
+#   double-misses the entire recomputed tail a second time (observed: 33
+#   double-misses under mcap=1 and 81 double-misses / 0.43M wasted prefill
+#   tokens on Terminal-Bench 2.1 Qwen3.8-27B TP=4).
+#
+# Fix & Safety Invariants:
+#   - On an intermediate chunk of a chunked prefill (`self.chunked_req is req`
+#     or `req.extend_range.end < len(req.full_untruncated_fill_ids)`), a later
+#     chunk still checkpoints end-of-prefill, so tracking
+#     `req.mamba_branching_seqlen` is preserved unconditionally (reviving the
+#     branch tombstone for siblings at zero cost to Turn k+1).
+#   - On the final (or single) extend chunk, track `req.mamba_branching_seqlen`
+#     only when the discarded tail `tail_tokens = end_aligned - branching` is
+#     bounded (`tail_tokens <= mamba_track_interval` and
+#     `tail_tokens <= branch_gain`), preserving sibling system-prompt branching
+#     while preventing large-tail double-misses on multi-turn recovery.
+#   - Ping-pong slot ownership (`track_index`, `mamba_next_track_idx` in both
+#     eager and lazy modes), CUDA-graph buffer shapes, and all linear-attention
+#     backends remain 100% invariant; `mamba_track_seqlen` always stays exact
+#     for `req.mamba_last_track_seqlen`.
+#   - TP Determinism Invariant: every input is identical deterministic integer
+#     scheduler/request state across all TP ranks -> 100% TP-deterministic.
+# Apply to sgl-project/sglang repo: git apply pr11_mamba_branching_double_miss.patch
+# Apply to installed site-packages/: patch -p2 < pr11_mamba_branching_double_miss.patch
+--- a/python/sglang/srt/managers/schedule_batch.py
++++ b/python/sglang/srt/managers/schedule_batch.py
+@@ -2616,19 +2616,43 @@
+             if req.mamba_branching_seqlen is not None:
+                 # track branching point in this forward if the branching point
+                 # is within the current extend batch.
++                prefix_len = len(req.prefix_indices)
+                 branching_seqlen_aligned_mask = (
+-                    req.mamba_branching_seqlen - len(req.prefix_indices)
++                    req.mamba_branching_seqlen - prefix_len
+                 ) % mamba_cache_chunk_size == 0
+                 if (
+-                    req.mamba_branching_seqlen > len(req.prefix_indices)
++                    req.mamba_branching_seqlen > prefix_len
+                     and req.mamba_branching_seqlen < mamba_track_seqlen
+                     and branching_seqlen_aligned_mask
+                 ):
+-                    # We want to track mamba_track_seqlen_aligned, and it's not the last position,
+-                    # so we need to add 1 to the seqlen to retrieve the correct mamba state from h.
+-                    # See _force_track_h() for more details.
+-                    mamba_track_seqlen = _force_track_h(req.mamba_branching_seqlen)
+-                    mamba_track_seqlen_aligned = req.mamba_branching_seqlen
++                    # On an intermediate chunk of a chunked prefill, a later chunk
++                    # still checkpoints end-of-prefill, so caching the branch point
++                    # here is free. On the final/single extend chunk, replacing the
++                    # sole tracked slot with an early branching point discards
++                    # `tail_tokens` of freshly computed Mamba state and causes a
++                    # double-miss on the next turn if decode does not cross
++                    # `mamba_track_interval`. Keep end-of-prefill unless the tail
++                    # is bounded by both `mamba_track_interval` and `branch_gain`.
++                    full_ids = getattr(req, "full_untruncated_fill_ids", None)
++                    is_intermediate_chunk = getattr(self, "chunked_req", None) is req or (
++                        full_ids is not None
++                        and len(full_ids) > 0
++                        and req.extend_range.end < len(full_ids)
++                    )
++                    tail_tokens = (
++                        mamba_track_seqlen_aligned - req.mamba_branching_seqlen
++                    )
++                    branch_gain = req.mamba_branching_seqlen - prefix_len
++                    raw_interval = getattr(server_args, "mamba_track_interval", None)
++                    max_branch_tail = 256 if raw_interval is None else max(0, int(raw_interval))
++                    if is_intermediate_chunk or (
++                        tail_tokens <= max_branch_tail and tail_tokens <= branch_gain
++                    ):
++                        # We want to track mamba_track_seqlen_aligned, and it's not the last position,
++                        # so we need to add 1 to the seqlen to retrieve the correct mamba state from h.
++                        # See _force_track_h() for more details.
++                        mamba_track_seqlen = _force_track_h(req.mamba_branching_seqlen)
++                        mamba_track_seqlen_aligned = req.mamba_branching_seqlen
+             req.mamba_last_track_seqlen = mamba_track_seqlen_aligned
+ 
+         return _MambaRadixCacheV2TrackEntry(

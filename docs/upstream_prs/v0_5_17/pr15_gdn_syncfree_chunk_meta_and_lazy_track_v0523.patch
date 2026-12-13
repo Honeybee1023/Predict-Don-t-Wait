@@ -1,0 +1,574 @@
+# Upstream PR #15: Sync-Free GDN EXTEND Chunk Metadata, Inference Autograd Bypass & Lazy Mamba CPU Track Mirror
+# Target: sgl-project/sglang v0.5.23+ (11 files, zero external coupling)
+# Apply on site-packages/: patch -p2 --fuzz=0 < pr15_gdn_syncfree_chunk_meta_and_lazy_track_v0523.patch
+# Apply on git checkout:   git apply pr15_gdn_syncfree_chunk_meta_and_lazy_track_v0523.patch
+#
+# Part A: Precompute FLA chunk_indices ([total_chunks, 2], cu_seqlens.dtype) and
+#         chunk_offsets ([bs + 1], int64) once on CPU from extend_seq_lens_cpu via
+#         one packed pinned async H2D in GDNAttnBackend.init_forward_metadata,
+#         eliminating the Layer-0 mid-forward cudaStreamSynchronize() in
+#         fla/index.py:prepare_chunk_indices (.tolist()), 48x redundant chunk_fwd_o
+#         / prepare_chunk_offsets lookups, and 48x autograd Function.apply overhead
+#         under inference mode (preserving @input_guard + @autocast_custom_fwd).
+# Part B: Maintain a 2-element Python list[int] CPU occupancy mirror
+#         (req.mamba_ping_pong_track_buffer_cpu) updated sync-free on every write
+#         site (_alloc_ping_pong_buffer, set_mamba_ping_pong_slot, free_mamba_cache,
+#         reset_for_retract, streaming SessionSlot), eliminating lazy-mode .item()
+#         cudaStreamSynchronize() stalls in ScheduleBatch and SchedulerBatchResultProcessor.
+
+--- a/python/sglang/kernels/ops/attention/fla/index.py
++++ b/python/sglang/kernels/ops/attention/fla/index.py
+@@ -1,6 +1,8 @@
+ # Adapt from https://github.com/fla-org/flash-linear-attention/blob/main/fla/ops/utils/index.py
+ # -*- coding: utf-8 -*-
+ # Copyright (c) 2023-2025, Songlin Yang, Yu Zhang
++
++from typing import Optional, Sequence, Tuple
+ 
+ import torch
+ import triton
+@@ -33,3 +35,60 @@
+     return torch.cat(
+         [cu_seqlens.new_tensor([0]), triton.cdiv(prepare_lens(cu_seqlens), chunk_size)]
+     ).cumsum(-1)
++
++
++def prepare_chunk_indices_and_offsets_from_seq_lens(
++    seq_lens_cpu: Optional[Sequence[int]],
++    chunk_size: int,
++    device: torch.device,
++    indices_dtype: torch.dtype,
++    pin_memory: bool = False,
++) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
++    """Precompute chunk_indices and chunk_offsets on CPU in one pinned async H2D.
++
++    Matches prepare_chunk_indices(cu_seqlens, chunk_size) ([total_chunks, 2],
++    cu_seqlens.dtype) and prepare_chunk_offsets(cu_seqlens, chunk_size)
++    ([bs + 1], torch.int64) bit-for-bit without GPU-to-CPU .tolist() syncs.
++    Returns (None, None) on empty/non-positive inputs or during CUDA graph capture.
++    """
++    if seq_lens_cpu is None or chunk_size <= 0:
++        return None, None
++    if isinstance(seq_lens_cpu, torch.Tensor):
++        if seq_lens_cpu.device.type != "cpu":
++            return None, None
++        seq_lens = seq_lens_cpu.tolist()
++    else:
++        seq_lens = seq_lens_cpu
++    if len(seq_lens) == 0:
++        return None, None
++    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
++        return None, None
++
++    flat_idx: list[int] = []
++    offsets: list[int] = [0]
++    acc = 0
++    for seq_id, raw_len in enumerate(seq_lens):
++        seq_len = int(raw_len)
++        if seq_len <= 0:
++            return None, None
++        n_chunks = (seq_len + chunk_size - 1) // chunk_size
++        for chunk_id in range(n_chunks):
++            flat_idx.append(seq_id)
++            flat_idx.append(chunk_id)
++        acc += n_chunks
++        offsets.append(acc)
++
++    packed = flat_idx + offsets
++    use_pin = bool(pin_memory) and device.type != "cpu"
++    packed_cpu = torch.tensor(packed, dtype=indices_dtype, pin_memory=use_pin)
++    packed_dev = (
++        packed_cpu.to(device=device, non_blocking=True)
++        if device.type != "cpu"
++        else packed_cpu
++    )
++    split_at = 2 * acc
++    chunk_indices = packed_dev[:split_at].view(acc, 2)
++    chunk_offsets = packed_dev[split_at:]
++    if chunk_offsets.dtype != torch.int64:
++        chunk_offsets = chunk_offsets.to(torch.int64)
++    return chunk_indices, chunk_offsets
+--- a/python/sglang/kernels/ops/attention/fla/chunk_o.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk_o.py
+@@ -132,13 +132,15 @@
+     scale: Optional[float] = None,
+     cu_seqlens: Optional[torch.LongTensor] = None,
+     chunk_size: int = 64,
++    chunk_indices: Optional[torch.LongTensor] = None,
+ ) -> torch.Tensor:
+     B, T, Hg, K, V = *q.shape, v.shape[-1]
+     H = v.shape[-2]
+     BT = min(chunk_size, max(16, triton.next_power_of_2(T)))
+-    chunk_indices = (
+-        prepare_chunk_indices(cu_seqlens, BT) if cu_seqlens is not None else None
+-    )
++    if cu_seqlens is None:
++        chunk_indices = None
++    elif chunk_indices is None or (BT < chunk_size and T > BT):
++        chunk_indices = prepare_chunk_indices(cu_seqlens, BT)
+     NT = triton.cdiv(T, BT) if cu_seqlens is None else len(chunk_indices)
+     if scale is None:
+         scale = k.shape[-1] ** -0.5
+--- a/python/sglang/kernels/ops/attention/fla/chunk_delta_h.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk_delta_h.py
+@@ -325,6 +325,7 @@
+     cu_seqlens: Optional[torch.LongTensor] = None,
+     chunk_indices: Optional[torch.LongTensor] = None,
+     use_exp2: bool = False,
++    chunk_offsets: Optional[torch.LongTensor] = None,
+ ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+     assert not (
+         use_exp2 and g is not None
+@@ -339,11 +340,10 @@
+     if cu_seqlens is None:
+         N, NT, chunk_offsets = B, triton.cdiv(T, BT), None
+     else:
+-        N, NT, chunk_offsets = (
+-            len(cu_seqlens) - 1,
+-            len(chunk_indices),
+-            prepare_chunk_offsets(cu_seqlens, BT),
+-        )
++        N = len(cu_seqlens) - 1
++        NT = len(chunk_indices)
++        if chunk_offsets is None:
++            chunk_offsets = prepare_chunk_offsets(cu_seqlens, BT)
+     assert K <= 256, "current kernel does not support head dimension larger than 256."
+ 
+     h = k.new_empty(B, NT, H, V, K)
+--- a/python/sglang/kernels/ops/attention/fla/chunk.py
++++ b/python/sglang/kernels/ops/attention/fla/chunk.py
+@@ -2,6 +2,7 @@
+ # -*- coding: utf-8 -*-
+ # Copyright (c) 2023-2025, Songlin Yang, Yu Zhang
+ 
++import contextlib
+ from typing import Optional
+ 
+ import torch
+@@ -18,6 +19,7 @@
+ from sglang.kernels.ops.attention.fla.utils import (
+     SUPPRESS_LEVEL,
+     autocast_custom_fwd,
++    custom_device_ctx,
+     input_guard,
+     is_intel,
+ )
+@@ -44,6 +46,7 @@
+     initial_state_indices: torch.Tensor,
+     cu_seqlens: Optional[torch.LongTensor] = None,
+     chunk_indices: torch.LongTensor | None = None,
++    chunk_offsets: torch.LongTensor | None = None,
+ ):
+     g = chunk_local_cumsum(
+         g, chunk_size=CHUNK_SIZE, cu_seqlens=cu_seqlens, chunk_indices=chunk_indices
+@@ -59,6 +62,9 @@
+         chunk_indices=chunk_indices,
+     )
+ 
++    fwd_h_kwargs = {}
++    if chunk_offsets is not None and not is_intel:
++        fwd_h_kwargs["chunk_offsets"] = chunk_offsets
+     h, v_new = chunk_gated_delta_rule_fwd_h(
+         k=k,
+         w=w,
+@@ -68,6 +74,7 @@
+         initial_state_indices=initial_state_indices,
+         cu_seqlens=cu_seqlens,
+         chunk_indices=chunk_indices,
++        **fwd_h_kwargs,
+     )
+     o = chunk_fwd_o(
+         q=q,
+@@ -77,6 +84,7 @@
+         g=g,
+         scale=scale,
+         cu_seqlens=cu_seqlens,
++        chunk_indices=chunk_indices,
+     )
+     if SUPPRESS_LEVEL < 3:
+         return g, o, A, None, h, None
+@@ -101,6 +109,8 @@
+         initial_state_indices: torch.Tensor,
+         cu_seqlens: Optional[torch.LongTensor] = None,
+         use_qk_l2norm_in_kernel: bool = False,
++        chunk_indices: Optional[torch.LongTensor] = None,
++        chunk_offsets: Optional[torch.LongTensor] = None,
+     ):
+         q_orig = q
+         k_orig = k
+@@ -109,11 +119,8 @@
+             q = l2norm_fwd(q)
+             k = l2norm_fwd(k)
+ 
+-        chunk_indices = (
+-            prepare_chunk_indices(cu_seqlens, CHUNK_SIZE)
+-            if cu_seqlens is not None
+-            else None
+-        )
++        if chunk_indices is None and cu_seqlens is not None:
++            chunk_indices = prepare_chunk_indices(cu_seqlens, CHUNK_SIZE)
+         g, o, A, w, h, v_new = chunk_gated_delta_rule_fwd(
+             q=q,
+             k=k,
+@@ -125,6 +132,7 @@
+             initial_state_indices=initial_state_indices,
+             cu_seqlens=cu_seqlens,
+             chunk_indices=chunk_indices,
++            chunk_offsets=chunk_offsets,
+         )
+         return o.to(q.dtype), h
+ 
+@@ -142,6 +150,8 @@
+     cu_seqlens: Optional[torch.LongTensor] = None,
+     head_first: bool = False,
+     use_qk_l2norm_in_kernel: bool = False,
++    chunk_indices: Optional[torch.LongTensor] = None,
++    chunk_offsets: Optional[torch.LongTensor] = None,
+ ):
+     r"""
+     Args:
+@@ -245,18 +255,70 @@
+             )
+     if scale is None:
+         scale = k.shape[-1] ** -0.5
+-    o, h = ChunkGatedDeltaRuleFunction.apply(
+-        q,
+-        k,
+-        v,
+-        g,
+-        beta,
+-        scale,
+-        initial_state,
+-        initial_state_indices,
+-        cu_seqlens,
+-        use_qk_l2norm_in_kernel,
+-    )
++    if not torch.is_grad_enabled():
++        # Bypass autograd Function.apply under inference mode while preserving
++        # @input_guard (contiguity + device context) and @autocast_custom_fwd.
++        q = q.contiguous()
++        k = k.contiguous()
++        v = v.contiguous()
++        g = g.contiguous()
++        beta = beta.contiguous()
++        if initial_state is not None:
++            initial_state = initial_state.contiguous()
++        if initial_state_indices is not None:
++            initial_state_indices = initial_state_indices.contiguous()
++        if cu_seqlens is not None:
++            cu_seqlens = cu_seqlens.contiguous()
++        if chunk_indices is not None:
++            chunk_indices = chunk_indices.contiguous()
++        if chunk_offsets is not None:
++            chunk_offsets = chunk_offsets.contiguous()
++        dev_type = q.device.type
++        dev_ctx = (
++            custom_device_ctx(q.device.index)
++            if dev_type != "cpu" and q.device.index is not None
++            else contextlib.nullcontext()
++        )
++        amp_ctx = (
++            torch.amp.autocast(device_type=dev_type, enabled=False)
++            if torch.is_autocast_enabled(dev_type)
++            else contextlib.nullcontext()
++        )
++        with dev_ctx, amp_ctx:
++            if use_qk_l2norm_in_kernel:
++                q = l2norm_fwd(q)
++                k = l2norm_fwd(k)
++            if chunk_indices is None and cu_seqlens is not None:
++                chunk_indices = prepare_chunk_indices(cu_seqlens, CHUNK_SIZE)
++            _, o, _, _, h, _ = chunk_gated_delta_rule_fwd(
++                q=q,
++                k=k,
++                v=v,
++                g=g,
++                beta=beta,
++                scale=scale,
++                initial_state=initial_state,
++                initial_state_indices=initial_state_indices,
++                cu_seqlens=cu_seqlens,
++                chunk_indices=chunk_indices,
++                chunk_offsets=chunk_offsets,
++            )
++            o = o.to(q.dtype)
++    else:
++        o, h = ChunkGatedDeltaRuleFunction.apply(
++            q,
++            k,
++            v,
++            g,
++            beta,
++            scale,
++            initial_state,
++            initial_state_indices,
++            cu_seqlens,
++            use_qk_l2norm_in_kernel,
++            chunk_indices,
++            chunk_offsets,
++        )
+     if head_first:
+         o = rearrange(o, "b t h ... -> b h t ...")
+     return o, None, h
+--- a/python/sglang/srt/layers/attention/mamba/mamba2_metadata.py
++++ b/python/sglang/srt/layers/attention/mamba/mamba2_metadata.py
+@@ -65,6 +65,9 @@
+     has_mamba_track_mask: bool = False
+     mamba_track_mask_indices: Optional[torch.Tensor] = None
+     conv_states_mask_indices: Optional[torch.Tensor] = None
++    # Precomputed FLA chunk metadata for sync-free Triton GDN EXTEND.
++    gdn_chunk_indices: Optional[torch.Tensor] = None
++    gdn_chunk_offsets: Optional[torch.Tensor] = None
+ 
+ 
+ @dataclass(kw_only=True)
+--- a/python/sglang/srt/layers/attention/linear/gdn_backend.py
++++ b/python/sglang/srt/layers/attention/linear/gdn_backend.py
+@@ -21,11 +21,14 @@
+ from sglang.srt.model_executor.forward_batch_info import ForwardBatch
+ from sglang.srt.model_executor.model_runner import ModelRunner
+ from sglang.srt.utils import is_cpu, is_cuda, is_hip, is_npu, is_xpu
+-from sglang.srt.utils.common import rank0_log
++from sglang.srt.utils.common import is_pin_memory_available, rank0_log
+ 
+ if not is_cpu():
+     from sglang.kernels.ops.attention.fla.chunk_delta_h import (
+         CHUNK_SIZE as FLA_CHUNK_SIZE,
++    )
++    from sglang.kernels.ops.attention.fla.index import (
++        prepare_chunk_indices_and_offsets_from_seq_lens,
+     )
+ 
+ if is_cuda() or is_hip():
+@@ -375,6 +378,29 @@
+                 maybe_build_flashinfer_checkpoint_plan(
+                     forward_batch, self.forward_metadata, self.device
+                 )
++        if (
++            not is_cpu()
++            and not is_npu()
++            and forward_batch.forward_mode.is_extend()
++            and not forward_batch.forward_mode.is_target_verify()
++            and not forward_batch.forward_mode.is_draft_extend_v2()
++            and isinstance(self.kernel_dispatcher.extend_kernel, TritonGDNKernel)
++            and self.forward_metadata.query_start_loc is not None
++            and forward_batch.extend_seq_lens_cpu is not None
++            and len(forward_batch.extend_seq_lens_cpu)
++            == self.forward_metadata.query_start_loc.shape[0] - 1
++        ):
++            qsl = self.forward_metadata.query_start_loc
++            (
++                self.forward_metadata.gdn_chunk_indices,
++                self.forward_metadata.gdn_chunk_offsets,
++            ) = prepare_chunk_indices_and_offsets_from_seq_lens(
++                forward_batch.extend_seq_lens_cpu,
++                FLA_CHUNK_SIZE,
++                device=qsl.device,
++                indices_dtype=qsl.dtype,
++                pin_memory=is_pin_memory_available(),
++            )
+ 
+     def forward_decode(
+         self,
+@@ -681,6 +707,8 @@
+                 state_checkpoint_every_n_tokens=(
+                     forward_metadata.state_checkpoint_every_n_tokens
+                 ),
++                chunk_indices=forward_metadata.gdn_chunk_indices,
++                chunk_offsets=forward_metadata.gdn_chunk_offsets,
+             )
+ 
+             if is_npu() and last_recurrent_state is not None:
+--- a/python/sglang/srt/layers/attention/linear/kernels/gdn_triton.py
++++ b/python/sglang/srt/layers/attention/linear/kernels/gdn_triton.py
+@@ -184,6 +184,13 @@
+         if is_npu():
+             recurrent_state = ssm_states[cache_indices]
+             recurrent_state_indices_args = {}
++        elif not is_cpu():
++            chunk_indices = kwargs.get("chunk_indices")
++            chunk_offsets = kwargs.get("chunk_offsets")
++            if chunk_indices is not None:
++                recurrent_state_indices_args["chunk_indices"] = chunk_indices
++            if chunk_offsets is not None:
++                recurrent_state_indices_args["chunk_offsets"] = chunk_offsets
+ 
+         return chunk_gated_delta_rule(
+             q=q,
+--- a/python/sglang/srt/mem_cache/memory_pool.py
++++ b/python/sglang/srt/mem_cache/memory_pool.py
+@@ -1413,6 +1413,15 @@
+             "Not enough space for mamba ping pong idx, "
+             "try to increase --mamba-full-memory-ratio."
+         )
++        if slots.device.type == "cpu":
++            req.mamba_ping_pong_track_buffer_cpu = [
++                int(x) for x in slots.tolist()
++            ] + [-1] * (self.mamba_ping_pong_track_buffer_size - n)
++        else:
++            # Avoid GPU->CPU sync: 1 marks occupied (!= -1), -1 marks empty.
++            req.mamba_ping_pong_track_buffer_cpu = [1] * n + [-1] * (
++                self.mamba_ping_pong_track_buffer_size - n
++            )
+         buf = torch.full(
+             (self.mamba_ping_pong_track_buffer_size,),
+             -1,
+@@ -1430,6 +1439,12 @@
+         req_index_to_mamba_ping_pong_track_buffer_mapping in sync so that
+         set_mamba_track_indices_from_reqs reads correct slot indices.
+         """
++        cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++        if cpu_buf is not None:
++            if isinstance(value, torch.Tensor):
++                cpu_buf[idx] = int(value.item()) if value.device.type == "cpu" else 1
++            else:
++                cpu_buf[idx] = int(value)
+         req.mamba_ping_pong_track_buffer[idx] = value
+         self.req_index_to_mamba_ping_pong_track_buffer_mapping[req.req_pool_idx] = (
+             req.mamba_ping_pong_track_buffer
+@@ -1511,6 +1526,7 @@
+             # and skip allocation (which would silently reuse a freed
+             # tensor on the req side while the new pool slot leaks).
+             req.mamba_ping_pong_track_buffer = None
++            req.mamba_ping_pong_track_buffer_cpu = None
+             req.mamba_next_track_idx = None
+ 
+     def clear(self):
+--- a/python/sglang/srt/managers/schedule_batch.py
++++ b/python/sglang/srt/managers/schedule_batch.py
+@@ -899,6 +899,8 @@
+         self.req_pool_idx: Optional[int] = None
+         self.mamba_pool_idx: Optional[torch.Tensor] = None  # shape (1)
+         self.mamba_ping_pong_track_buffer: Optional[torch.Tensor] = None  # shape (2)
++        # CPU occupancy mirror (-1 empty, >=0 occupied) to avoid lazy-mode .item() syncs.
++        self.mamba_ping_pong_track_buffer_cpu: Optional[List[int]] = None
+         self.mamba_next_track_idx: Optional[int] = None  # 0 or 1
+         self.mamba_last_track_seqlen: Optional[int] = (
+             None  # seq len of the last cached mamba state
+@@ -1626,6 +1628,7 @@
+         self.inflight_middle_chunks = 0
+         self.mamba_pool_idx = None
+         self.mamba_ping_pong_track_buffer = None
++        self.mamba_ping_pong_track_buffer_cpu = None
+         self.mamba_next_track_idx = None
+         self.mamba_last_track_seqlen = None
+         self.mamba_branching_seqlen = None
+@@ -2870,7 +2873,13 @@
+             if self.seq_lens_cpu[i].item() % mamba_track_interval != 0:
+                 continue
+             other_idx = 1 - req.mamba_next_track_idx
+-            if buf[other_idx].item() != -1:
++            cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++            other_occupied = (
++                cpu_buf[other_idx] != -1
++                if cpu_buf is not None
++                else buf[other_idx].item() != -1
++            )
++            if other_occupied:
+                 # With overlap the previous forward's post-processing
+                 # (which frees this slot) hasn't run yet. Skip.
+                 continue
+@@ -2908,7 +2917,12 @@
+                 track_positions.append(req.mamba_next_track_idx)
+                 continue
+             other_idx = 1 - req.mamba_next_track_idx
+-            has_pending = buf[other_idx].item() != -1
++            cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++            has_pending = (
++                cpu_buf[other_idx] != -1
++                if cpu_buf is not None
++                else buf[other_idx].item() != -1
++            )
+             if not has_pending:
+                 if envs.SGLANG_TEST_MAMBA_LAZY_ALLOC_FAIL.get():
+                     new_slot = None
+--- a/python/sglang/srt/managers/scheduler_components/batch_result_processor.py
++++ b/python/sglang/srt/managers/scheduler_components/batch_result_processor.py
+@@ -1138,9 +1138,13 @@
+             other_idx = 1 - req.mamba_next_track_idx
+             # Recompute the in-flight verify's plan (kv_committed_len is
+             # frozen since its prepare, so the recompute is exact).
+-            keep_may_be_written_in_flight = req.mamba_ping_pong_track_buffer[
+-                other_idx
+-            ].item() == -1 and mamba_lazy_spec_in_window(
++            cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++            other_is_empty = (
++                cpu_buf[other_idx] == -1
++                if cpu_buf is not None
++                else req.mamba_ping_pong_track_buffer[other_idx].item() == -1
++            )
++            keep_may_be_written_in_flight = other_is_empty and mamba_lazy_spec_in_window(
+                 req,
+                 get_exec().mamba.mamba_track_interval,
+                 server_args.max_speculative_num_draft_tokens,
+@@ -1207,7 +1211,12 @@
+         holding only 1 slot until the next boundary.
+         """
+         other_idx = 1 - req.mamba_next_track_idx
+-        other_val = req.mamba_ping_pong_track_buffer[other_idx].item()
++        cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++        other_val = (
++            cpu_buf[other_idx]
++            if cpu_buf is not None
++            else req.mamba_ping_pong_track_buffer[other_idx].item()
++        )
+         if other_val != -1:
+             pool = batch.req_to_token_pool
+             pool.mamba_allocator.free(
+--- a/python/sglang/srt/session/streaming_session.py
++++ b/python/sglang/srt/session/streaming_session.py
+@@ -59,6 +59,7 @@
+     # Mamba states
+     mamba_pool_idx: Any = None
+     mamba_ping_pong_track_buffer: Any = None
++    mamba_ping_pong_track_buffer_cpu: Any = None
+     mamba_next_track_idx: Any = None
+     mamba_last_track_seqlen: Any = None
+     mamba_branching_seqlen: Any = None
+@@ -82,6 +83,10 @@
+ 
+         self.mamba_pool_idx = req.mamba_pool_idx
+         self.mamba_ping_pong_track_buffer = req.mamba_ping_pong_track_buffer
++        cpu_buf = getattr(req, "mamba_ping_pong_track_buffer_cpu", None)
++        self.mamba_ping_pong_track_buffer_cpu = (
++            list(cpu_buf) if cpu_buf is not None else None
++        )
+         self.mamba_next_track_idx = req.mamba_next_track_idx
+         self.mamba_last_track_seqlen = req.mamba_last_track_seqlen
+         self.mamba_branching_seqlen = req.mamba_branching_seqlen
+@@ -98,6 +103,7 @@
+         req.kv = None
+         req.mamba_pool_idx = None
+         req.mamba_ping_pong_track_buffer = None
++        req.mamba_ping_pong_track_buffer_cpu = None
+         req.mamba_next_track_idx = None
+         req.mamba_last_track_seqlen = None
+         req.mamba_branching_seqlen = None
+@@ -112,6 +118,11 @@
+ 
+         req.mamba_pool_idx = self.mamba_pool_idx
+         req.mamba_ping_pong_track_buffer = self.mamba_ping_pong_track_buffer
++        req.mamba_ping_pong_track_buffer_cpu = (
++            list(self.mamba_ping_pong_track_buffer_cpu)
++            if self.mamba_ping_pong_track_buffer_cpu is not None
++            else None
++        )
+         req.mamba_next_track_idx = self.mamba_next_track_idx
+         req.mamba_last_track_seqlen = self.mamba_last_track_seqlen
+         req.mamba_branching_seqlen = self.mamba_branching_seqlen
+@@ -320,6 +331,7 @@
+                 # the abort fall-through doesn't double-free.
+                 req.mamba_pool_idx = None
+                 req.mamba_ping_pong_track_buffer = None
++                req.mamba_ping_pong_track_buffer_cpu = None
+             slot.kv.kv_allocated_len = max(
+                 slot.kv.kv_allocated_len, req.kv.kv_allocated_len
+             )
+@@ -524,6 +536,7 @@
+         if slot.mamba_ping_pong_track_buffer is not None:
+             mamba_allocator.free(slot.mamba_ping_pong_track_buffer)
+             slot.mamba_ping_pong_track_buffer = None
++            slot.mamba_ping_pong_track_buffer_cpu = None
+ 
+     # -- Internal helpers (streaming body bits) --
+ 

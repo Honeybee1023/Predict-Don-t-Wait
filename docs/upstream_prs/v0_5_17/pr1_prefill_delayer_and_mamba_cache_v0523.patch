@@ -1,0 +1,828 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #1: PrefillDelayer Short-EXTEND Coalescing + TP-Deterministic dp_size==1 Fastpath
+#        + MambaRadixCache Single-Walk cache_unfinished_req()
+# Motivation:
+#   On multi-turn agent workloads (e.g., Terminal-Bench 2.1 on hybrid GDN/attention
+#   models at TP=4), tiny 56-200 token tool-output EXTEND turns stall the GPU for
+#   ~122ms each (~25-30% busy time), while classic MambaRadixCache.cache_unfinished_req()
+#   walks 100K-200K tokens twice per 8K chunk (insert() + match_prefix()).
+# Fixes:
+#   1. managers/prefill_delayer.py:
+#      - Decouple queue_condition from max_prefill_bs EMA decay (optional
+#        prefill_delayer_min_queue / prefill_delayer_min_extend_tokens via getattr)
+#        and fire immediately when queued_extend_tokens >= min_extend_tokens,
+#        waiting >= min_queue, running_batch == 0, chunked_in_flight is True, or
+#        KV low-watermark safety valve triggers.
+#      - Skip CPU Gloo all_gather_into_tensor when dp_size == 1 (all TP ranks
+#        hold identical broadcast scheduler state) and fix the off-by-one
+#        prev_delayed_count < max_delay_passes bound.
+#      - TP determinism invariant (dp_size == 1, attn_tp_size > 1): NEVER branch
+#        on unsynchronized local time.perf_counter(); bound waits strictly by
+#        deterministic integer delayed_count < max_delay_passes (preventing TP
+#        NCCL deadlocks with zero collective overhead). When dp_size > 1, pack
+#        queued_extend_tokens and wall_clock_expired into the 7-column gather.
+#   2. managers/scheduler.py:
+#      - Only decay max_prefill_bs when a prefill actually runs so decode-only
+#        stretches cannot collapse max_prefill_bs to <= 1.
+#      - Add zero-side-effect read-only _estimate_queued_extend_tokens() supporting
+#        classic RadixCache/MambaRadixCache and UnifiedRadixCache (including EAGLE
+#        bigram RadixKey and array("q") type parity).
+#      - Early PrefillDelayer short-circuit (dp_size == 1) in
+#        _get_new_batch_prefill_raw() before calc_priority(), PrefillAdder,
+#        init_next_round_input(), and Mamba/KV allocation churn.
+#   3. mem_cache/mamba_radix_cache.py:
+#      - Add _insert_helper_with_matched() returning (prefix_len, mamba_exist,
+#        matched_values, last_node) and use it in cache_unfinished_req() with an
+#        O(tree depth) LRU/timestamp refresh identical to _match_post_processor(),
+#        eliminating the redundant second full-sequence match_prefix() walk.
+#      - Guard single-walk with exact method-identity check so subclasses such as
+#        HiMambaRadixCache fall back cleanly to self.insert() + self.match_prefix().
+# Apply to sgl-project/sglang repo:
+#   git apply pr1_prefill_delayer_and_mamba_cache_v0523.patch
+# Apply to installed site-packages/:
+#   patch -p2 < pr1_prefill_delayer_and_mamba_cache_v0523.patch
+--- a/python/sglang/srt/managers/prefill_delayer.py
++++ b/python/sglang/srt/managers/prefill_delayer.py
+@@ -58,21 +58,30 @@
+         # Queue-based trigger is opt-in: activates only when queue_min_ratio
+         # is explicitly set. Additive with the slot-based trigger.
+         self._queue_min_ratio = server_args.prefill_delayer_queue_min_ratio
++        self._min_queue = int(getattr(server_args, "prefill_delayer_min_queue", 0) or 0)
++        self._min_extend_tokens = int(
++            getattr(server_args, "prefill_delayer_min_extend_tokens", 1024) or 0
++        )
+         # Fall back to 5000ms if unset; this is a local safety cap, not a
+         # semantic default, so we don't surface it via ServerArgs.
+         self._max_delay_ms = server_args.prefill_delayer_max_delay_ms
+         if self._max_delay_ms is None:
+             self._max_delay_ms = 5000.0
+-        self._queue_trigger_enabled = self._queue_min_ratio is not None
++        self._queue_trigger_enabled = (
++            self._queue_min_ratio is not None or self._min_queue > 0
++        )
+         logger.info(
+             f"PrefillDelayer initialized with "
+             f"max_delay_passes={self._max_delay_passes} "
+             f"token_usage_low_watermark={self._token_usage_low_watermark} "
+             f"queue_min_ratio={self._queue_min_ratio} "
++            f"min_queue={self._min_queue} "
++            f"min_extend_tokens={self._min_extend_tokens} "
+             f"max_delay_ms={self._max_delay_ms} "
+             f"queue_trigger_enabled={self._queue_trigger_enabled}"
+         )
+         self.dp_size = dp_size
++        self.attn_tp_size = attn_tp_size
+         self.enable_dp_attention = server_args.enable_dp_attention
+         dp_size_dim = dp_size if self.enable_dp_attention else 1
+ 
+@@ -93,13 +102,18 @@
+             self._gather_group = cpu_group
+             self._gather_device = "cpu"
+ 
+-        # Fields packed per rank into the all-gather tensor: prefillable,
+-        # token_watermark_force_allow, running_batch, max_prefill_bs,
+-        # waiting_queue_len.
+-        self._global_info_buffer = torch.empty(
+-            (dp_size_dim, attn_tp_size, 5),
+-            dtype=torch.int64,
+-            device=self._gather_device,
++        # Fields packed per rank into the all-gather tensor when dp_size > 1:
++        # prefillable, token_watermark_force_allow, running_batch,
++        # max_prefill_bs, waiting_queue_len, queued_extend_tokens,
++        # wall_clock_expired.
++        self._global_info_buffer = (
++            torch.empty(
++                (dp_size_dim, attn_tp_size, 7),
++                dtype=torch.int64,
++                device=self._gather_device,
++            )
++            if self.dp_size > 1
++            else None
+         )
+ 
+         self._metrics_collector = metrics_collector
+@@ -119,6 +133,8 @@
+         max_prefill_bs: int = 0,
+         max_running_requests: int = 0,
+         waiting_queue_len: int = 0,
++        queued_extend_tokens: Optional[int] = None,
++        chunked_in_flight: bool = False,
+     ) -> _NegotiateOutput:
+         out = self._negotiate_should_allow_prefill_pure(
+             prev_state=self._curr_state,
+@@ -128,6 +144,8 @@
+             max_prefill_bs=max_prefill_bs,
+             max_running_requests=max_running_requests,
+             waiting_queue_len=waiting_queue_len,
++            queued_extend_tokens=queued_extend_tokens,
++            chunked_in_flight=chunked_in_flight,
+         )
+         self._curr_state = out.next_state
+         return out
+@@ -142,44 +160,9 @@
+         max_prefill_bs: int = 0,
+         max_running_requests: int = 0,
+         waiting_queue_len: int = 0,
++        queued_extend_tokens: Optional[int] = None,
++        chunked_in_flight: bool = False,
+     ) -> _NegotiateOutput:
+-        # Compute local states
+-        local_token_watermark_force_allow = (
+-            local_prefillable
+-            and ((x := self._token_usage_low_watermark) is not None)
+-            and (token_usage < x)
+-        )
+-
+-        # Gather global states
+-        tp0_info = self._gather_info(
+-            local_prefillable=local_prefillable,
+-            local_token_watermark_force_allow=local_token_watermark_force_allow,
+-            running_batch=running_batch,
+-            max_prefill_bs=max_prefill_bs,
+-            waiting_queue_len=waiting_queue_len,
+-        )
+-        global_prefillable = tp0_info[:, 0]
+-        global_token_watermark_force_allow = tp0_info[:, 1]
+-        global_running_batch = tp0_info[:, 2]
+-        global_max_prefill_bs = tp0_info[:, 3]
+-        global_waiting_queue_len = tp0_info[:, 4]
+-
+-        # Compute derived global states
+-        if global_prefillable.min().item() > 0:
+-            prefillable_status = "all"
+-        elif global_prefillable.max().item() == 0:
+-            prefillable_status = "none"
+-        else:
+-            prefillable_status = "mixed"
+-        global_exists_token_watermark_force_allow = (
+-            global_token_watermark_force_allow.max().item() > 0
+-        )
+-        debug_info = dict(
+-            input_estimation=prefillable_status,
+-            num_prefillable=global_prefillable.sum().item(),
+-            num_token_watermark_force_allow=global_token_watermark_force_allow.sum().item(),
+-        )
+-
+         # Wait accumulated so far, taken from prev_state. Release paths attach
+         # this so the wait histograms observe the real value; delay paths leave
+         # the defaults (0) since the wait isn't finished and isn't observed.
+@@ -190,8 +173,103 @@
+             ),
+         )
+ 
++        # Compute local states
++        local_token_watermark_force_allow = (
++            local_prefillable
++            and ((x := self._token_usage_low_watermark) is not None)
++            and (token_usage < x)
++        )
++        packed_extend_tokens = (
++            -1 if queued_extend_tokens is None else int(queued_extend_tokens)
++        )
++
++        # Fast local path when dp_size == 1 (all TP ranks share identical
++        # broadcast scheduler state -> zero Gloo all_gather overhead).
++        # TP determinism invariant: when dp_size == 1 and attn_tp_size > 1,
++        # NEVER branch on unsynchronized local time.perf_counter(); bound the
++        # wait strictly by deterministic delayed_count < max_delay_passes.
++        if self.dp_size == 1:
++            prefillable_status = "all" if local_prefillable else "none"
++            global_exists_token_watermark_force_allow = (
++                local_token_watermark_force_allow
++            )
++            global_running_batch_max = int(running_batch)
++            global_max_prefill_bs_max = int(max_prefill_bs)
++            global_waiting_queue_max = int(waiting_queue_len)
++            global_queued_extend_tokens_max = packed_extend_tokens
++            if self.attn_tp_size > 1:
++                global_wall_clock_expired = self._max_delay_ms <= 0.0
++            else:
++                global_wall_clock_expired = self._max_delay_ms <= 0.0 or (
++                    prev_state is not None
++                    and (wait_info["wait_seconds"] * 1000.0) >= self._max_delay_ms
++                )
++            debug_info = dict(
++                input_estimation=prefillable_status,
++                num_prefillable=int(local_prefillable),
++                num_token_watermark_force_allow=int(local_token_watermark_force_allow),
++            )
++        else:
++            local_wall_clock_expired = int(
++                self._max_delay_ms <= 0.0
++                or (
++                    prev_state is not None
++                    and (wait_info["wait_seconds"] * 1000.0) >= self._max_delay_ms
++                )
++            )
++            tp0_info = self._gather_info(
++                local_prefillable=local_prefillable,
++                local_token_watermark_force_allow=(
++                    local_token_watermark_force_allow or chunked_in_flight
++                ),
++                running_batch=running_batch,
++                max_prefill_bs=max_prefill_bs,
++                waiting_queue_len=waiting_queue_len,
++                queued_extend_tokens=packed_extend_tokens,
++                local_wall_clock_expired=local_wall_clock_expired,
++            )
++            global_prefillable = tp0_info[:, 0]
++            global_token_watermark_force_allow = tp0_info[:, 1]
++            global_running_batch = tp0_info[:, 2]
++            global_max_prefill_bs = tp0_info[:, 3]
++            global_waiting_queue_len = tp0_info[:, 4]
++            global_queued_extend_tokens = tp0_info[:, 5]
++            global_wall_clock_col = tp0_info[:, 6]
++
++            if global_prefillable.min().item() > 0:
++                prefillable_status = "all"
++            elif global_prefillable.max().item() == 0:
++                prefillable_status = "none"
++            else:
++                prefillable_status = "mixed"
++            global_exists_token_watermark_force_allow = (
++                global_token_watermark_force_allow.max().item() > 0
++            )
++            global_running_batch_max = int(global_running_batch.max().item())
++            global_max_prefill_bs_max = int(global_max_prefill_bs.max().item())
++            global_waiting_queue_max = int(global_waiting_queue_len.max().item())
++            global_queued_extend_tokens_max = int(
++                global_queued_extend_tokens.max().item()
++            )
++            global_wall_clock_expired = global_wall_clock_col.max().item() > 0
++            debug_info = dict(
++                input_estimation=prefillable_status,
++                num_prefillable=global_prefillable.sum().item(),
++                num_token_watermark_force_allow=global_token_watermark_force_allow.sum().item(),
++            )
++
+         # Compute outputs
+         if prefillable_status == "all":
++            # Never delay an in-flight chunked prefill.
++            if chunked_in_flight:
++                return _NegotiateOutput(
++                    next_state=None,
++                    output_allow=True,
++                    output_reason="wait_success" if prev_state is not None else "no_wait",
++                    **debug_info,
++                    **wait_info,
++                )
++
+             # Safety valve: low KV usage means GPU is underutilized, skip
+             # delay. Mirrors the check in the "mixed" branch.
+             if global_exists_token_watermark_force_allow:
+@@ -203,52 +281,75 @@
+                     **wait_info,
+                 )
+ 
++            # Never delay when running_batch is empty (GPU would sit idle).
++            if global_running_batch_max <= 0:
++                return _NegotiateOutput(
++                    next_state=None,
++                    output_allow=True,
++                    output_reason="wait_success" if prev_state is not None else "no_wait",
++                    **debug_info,
++                    **wait_info,
++                )
++
++            # Real prefills (>= min_extend_tokens) fire immediately with 0 delay.
++            if (
++                self._min_extend_tokens > 0
++                and global_queued_extend_tokens_max >= self._min_extend_tokens
++            ):
++                return _NegotiateOutput(
++                    next_state=None,
++                    output_allow=True,
++                    output_reason="wait_success" if prev_state is not None else "no_wait",
++                    **debug_info,
++                    **wait_info,
++                )
++
+             if not self.enable_dp_attention:
+                 max_running_requests = (
+                     max_running_requests + self.dp_size - 1
+                 ) // self.dp_size
+ 
+-            global_running_batch_max = int(global_running_batch.max().item())
+-            global_max_prefill_bs_max = int(global_max_prefill_bs.max().item())
+-            global_waiting_queue_max = int(global_waiting_queue_len.max().item())
++            # Queue-based trigger: decouple queue_min_effective from
++            # max_prefill_bs EMA decay so short EXTEND coalescing stays active
++            # after long decode stretches.
++            queue_min_effective = 0
++            if self._queue_trigger_enabled:
++                if self._queue_min_ratio is not None:
++                    ratio_target = int(global_running_batch_max * self._queue_min_ratio)
++                    if global_max_prefill_bs_max > 0:
++                        ratio_target = min(
++                            ratio_target,
++                            max(global_max_prefill_bs_max, self._min_queue),
++                        )
++                    queue_min_effective = max(self._min_queue, ratio_target)
++                else:
++                    queue_min_effective = self._min_queue
+ 
+-            # Queue-based trigger: delay prefill until the waiting queue
+-            # reaches queue_min = min(running_req * ratio, max_prefill_bs),
+-            # capped by a wall-clock timeout to bound worst-case TTFT.
+-            # Targets workloads where decode requests finish one-at-a-time
+-            # and fragment prefill into many tiny batches.
+-            queue_condition = False
+-            if self._queue_trigger_enabled and global_running_batch_max > 0:
+-                queue_min_effective = min(
+-                    int(global_running_batch_max * self._queue_min_ratio),
+-                    global_max_prefill_bs_max,
+-                )
+-                queue_condition = (
+-                    queue_min_effective > 0
+-                    and global_waiting_queue_max < queue_min_effective
+-                )
+-                if queue_condition and prev_state is not None:
+-                    elapsed_ms = (time.perf_counter() - prev_state.start_time) * 1000.0
+-                    if elapsed_ms >= self._max_delay_ms:
+-                        queue_condition = False
++            queue_condition = (
++                queue_min_effective > 0
++                and global_waiting_queue_max < queue_min_effective
++                and not global_wall_clock_expired
++            )
+ 
+             slot_condition = (
+-                max_running_requests - global_running_batch_max
+-                < global_max_prefill_bs_max
++                queue_min_effective == 0
++                and max_running_requests > 0
++                and global_max_prefill_bs_max > 0
++                and (
++                    max_running_requests - global_running_batch_max
++                    < global_max_prefill_bs_max
++                )
+             )
+ 
+             if slot_condition or queue_condition:
+                 # When the "max_decode_bs - running_bs < max_prefill_bs" condition is met,
+                 # the first merge_batch causes the decoding to fail to reach the maximum batch size.
+-                if self.skip_first_delayer:
++                if slot_condition and not queue_condition and self.skip_first_delayer:
+                     self.skip_first_delayer = False
+-                    pass
+                 else:
+-                    # Bound the wait like the "mixed" branch: on a saturated
+-                    # engine slot_condition may never turn false, so cap the
+-                    # delay by max_delay_passes.
++                    # Bound the wait deterministically by max_delay_passes.
+                     prev_delayed_count = prev_state.delayed_count if prev_state else 0
+-                    if prev_delayed_count < self._max_delay_passes - 1:
++                    if prev_delayed_count < self._max_delay_passes:
+                         next_state = prev_state or _State()
+                         next_state = next_state.bump_delayed_count()
+                         return _NegotiateOutput(
+@@ -292,7 +393,7 @@
+                 )
+ 
+             prev_delayed_count = prev_state.delayed_count if prev_state else 0
+-            if prev_delayed_count < self._max_delay_passes - 1:
++            if prev_delayed_count < self._max_delay_passes:
+                 next_state = prev_state or _State()
+                 next_state = next_state.bump_delayed_count()
+                 return _NegotiateOutput(
+@@ -319,7 +420,25 @@
+         running_batch: int = 0,
+         max_prefill_bs: int = 0,
+         waiting_queue_len: int = 0,
++        queued_extend_tokens: int = -1,
++        local_wall_clock_expired: int = 0,
+     ):
++        if self.dp_size == 1:
++            return torch.tensor(
++                [
++                    [
++                        int(local_prefillable),
++                        int(local_token_watermark_force_allow),
++                        running_batch,
++                        max_prefill_bs,
++                        waiting_queue_len,
++                        queued_extend_tokens,
++                        local_wall_clock_expired,
++                    ]
++                ],
++                device=self._gather_device,
++                dtype=torch.int64,
++            )
+         local_info = torch.tensor(
+             [
+                 int(local_prefillable),
+@@ -327,6 +446,8 @@
+                 running_batch,
+                 max_prefill_bs,
+                 waiting_queue_len,
++                queued_extend_tokens,
++                local_wall_clock_expired,
+             ],
+             device=self._gather_device,
+             dtype=torch.int64,
+@@ -367,6 +488,8 @@
+         max_prefill_bs: int = 0,
+         max_running_requests: int = 0,
+         waiting_queue_len: int = 0,
++        queued_extend_tokens: Optional[int] = None,
++        chunked_in_flight: bool = False,
+     ) -> bool:
+         if not self._called:
+             self._result = self._prefill_delayer._negotiate_should_allow_prefill(
+@@ -376,6 +499,8 @@
+                 max_prefill_bs=max_prefill_bs,
+                 max_running_requests=max_running_requests,
+                 waiting_queue_len=waiting_queue_len,
++                queued_extend_tokens=queued_extend_tokens,
++                chunked_in_flight=chunked_in_flight,
+             )
+         return self._result.output_allow
+ 
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3064,14 +3064,142 @@
+         res = min(res, self.req_to_token_pool.available_size())
+         return res
+ 
++    def _estimate_queued_extend_tokens(self, limit: Optional[int] = None) -> int:
++        """Read-only estimate of uncached extend tokens in waiting_queue.
++
++        Performs zero radix-tree splits, zero LRU updates, and zero Mamba slot
++        allocations; strictly deterministic across TP ranks when dp_size == 1.
++        """
++        tree_cache = self.tree_cache
++        tree_core = (
++            getattr(tree_cache, "tree_core", None) if tree_cache is not None else None
++        )
++        root_node = (
++            getattr(tree_cache, "root_node", None) if tree_cache is not None else None
++        )
++        if root_node is None and tree_core is not None:
++            root_node = getattr(tree_core, "root_node", None)
++        cache_enabled = (
++            tree_cache is not None
++            and not getattr(tree_cache, "disable", False)
++            and root_node is not None
++            and bool(getattr(root_node, "children", None))
++        )
++        page_size = int(getattr(tree_cache, "page_size", 1) or 1) if cache_enabled else 1
++        use_unified_core = (
++            cache_enabled
++            and tree_core is not None
++            and getattr(tree_core, "root_node", None) is root_node
++            and hasattr(tree_core, "components")
++        )
++        is_mamba = (
++            bool(tree_cache.supports_mamba())
++            if cache_enabled
++            and not use_unified_core
++            and callable(getattr(tree_cache, "supports_mamba", None))
++            else False
++        )
++        is_eagle = (
++            bool(getattr(tree_core, "is_eagle", False))
++            if use_unified_core
++            else bool(getattr(tree_cache, "is_eagle", False))
++        )
++        root_token_ids = (
++            getattr(getattr(root_node, "key", None), "token_ids", None)
++            if cache_enabled
++            else None
++        )
++        total_extend = 0
++        for req in self.waiting_queue:
++            token_ids = (
++                req.origin_input_ids + req.output_ids
++                if req.output_ids
++                else req.origin_input_ids
++            )
++            total_len = len(token_ids)
++            if total_len == 0:
++                est = 0
++            elif req.prefix_indices is not None and len(req.prefix_indices) > 0:
++                est = max(0, total_len - len(req.prefix_indices))
++            elif cache_enabled:
++                if root_token_ids is not None and type(token_ids) is not type(
++                    root_token_ids
++                ):
++                    if hasattr(root_token_ids, "typecode"):
++                        token_ids = type(root_token_ids)(
++                            root_token_ids.typecode, token_ids
++                        )
++                    else:
++                        token_ids = type(root_token_ids)(token_ids)
++                key_cls = type(root_node.key)
++                if is_eagle:
++                    key = key_cls(token_ids, req.extra_key, is_bigram=True)
++                    key = key.page_aligned(page_size)
++                else:
++                    aligned_len = (total_len // page_size) * page_size
++                    key = (
++                        key_cls(token_ids[:aligned_len], req.extra_key)
++                        if aligned_len > 0
++                        else None
++                    )
++                matched_len = 0
++                best_matched_len = 0
++                if key is not None and len(key) >= page_size:
++                    validators = (
++                        tuple(
++                            comp.create_match_validator(match_device_only=True)
++                            for comp in tree_core.components
++                        )
++                        if use_unified_core
++                        else None
++                    )
++                    node = root_node
++                    while len(key) >= page_size:
++                        child = node.children.get(key.child_key(page_size))
++                        if child is None:
++                            break
++                        if use_unified_core and getattr(child, "evicted", False):
++                            break
++                        if (
++                            not use_unified_core
++                            and is_mamba
++                            and getattr(node, "mamba_value", None) is not None
++                        ):
++                            best_matched_len = matched_len
++                        prefix_len = child.key.match(key, page_size=page_size)
++                        if prefix_len <= 0:
++                            break
++                        matched_len += prefix_len
++                        if prefix_len < len(child.key):
++                            if not use_unified_core:
++                                if not is_mamba:
++                                    best_matched_len = matched_len
++                            elif len(tree_core.components) == 1:
++                                best_matched_len = matched_len
++                            break
++                        node = child
++                        if validators is not None:
++                            if all([v(node) for v in validators]):
++                                best_matched_len = matched_len
++                        key = key[prefix_len:]
++                    else:
++                        if validators is None and (
++                            not is_mamba
++                            or getattr(node, "mamba_value", None) is not None
++                        ):
++                            best_matched_len = matched_len
++                est = max(0, total_len - best_matched_len)
++            else:
++                est = total_len
++            total_extend += est
++            if limit is not None and limit > 0 and total_extend >= limit:
++                return total_extend
++        return total_extend
++
+     def get_new_batch_prefill(self, running_batch: ScheduleBatch) -> NextBatchPlan:
+         prefill_delayer_single_pass = None
++        prev_max_prefill_bs = self.max_prefill_bs
+         if self.prefill_delayer:
+-            # Decay the max-prefill-bs high-watermark once per pass so one
+-            # unusually large admission burst does not permanently raise the
+-            # slot_condition bar in the delayer (0.998/pass ~= half-life of
+-            # ~350 forward passes).
+-            self.max_prefill_bs *= 0.998
+             # Get max usage across all pools for prefill delay decision
+             max_pool_usage = (
+                 self.pool_stats_observer.get_pool_stats().get_max_pool_usage()
+@@ -3086,6 +3214,14 @@
+         )
+ 
+         if self.prefill_delayer:
++            # Only decay max_prefill_bs when a prefill actually runs so long
++            # decode-only stretches cannot decay it to <= 1.
++            if ret is not None and self.max_prefill_bs <= prev_max_prefill_bs:
++                min_q = getattr(self.prefill_delayer, "_min_queue", 0)
++                decayed = prev_max_prefill_bs * 0.998
++                if min_q > 0 and prev_max_prefill_bs >= min_q:
++                    decayed = max(decayed, float(min_q))
++                self.max_prefill_bs = decayed
+             prefill_delayer_single_pass.finalize(actual_prefill=ret is not None)
+ 
+         return NextBatchPlan(batch_to_run=ret, running_batch=running_batch)
+@@ -3138,15 +3274,59 @@
+             running_batch.batch_is_full = True
+             return None, running_batch
+ 
+-        # Get priority queue
+-        self.policy.calc_priority(self.waiting_queue, running_batch)
+-
+         if TEST_RETRACT and running_bs > TEST_RETRACT_NO_PREFILL_BS:
+             # If we are testing retraction and the running batch size exceeds
+             # TEST_RETRACT_NO_PREFILL_BS, we skip the prefill to keep the requests
+             # in the waiting queue.
+             return None, running_batch
+ 
++        # Early PrefillDelayer short-circuit (dp_size == 1): skip calc_priority(),
++        # PrefillAdder, init_next_round_input(), and Mamba/KV allocation churn on
++        # delayed decode passes while remaining 100% deterministic across TP ranks.
++        if (
++            prefill_delayer_single_pass is not None
++            and self.prefill_delayer is not None
++            and self.prefill_delayer.dp_size == 1
++        ):
++            if self.chunked_req is not None:
++                prefill_delayer_single_pass.negotiate_should_allow_prefill(
++                    local_prefillable=True,
++                    running_batch=running_bs,
++                    max_prefill_bs=int(self.max_prefill_bs),
++                    max_running_requests=self.max_running_requests,
++                    waiting_queue_len=len(self.waiting_queue),
++                    chunked_in_flight=True,
++                )
++            elif (
++                len(self.waiting_queue) > 0
++                and not self.enable_priority_preemption
++                and not any(req.finished() for req in self.waiting_queue)
++            ):
++                min_q = getattr(self.prefill_delayer, "_min_queue", 0)
++                min_toks = getattr(self.prefill_delayer, "_min_extend_tokens", 0)
++                est_extend = (
++                    self._estimate_queued_extend_tokens(limit=min_toks)
++                    if (
++                        running_bs > 0
++                        and min_toks > 0
++                        and (min_q <= 0 or len(self.waiting_queue) < min_q)
++                    )
++                    else None
++                )
++                if not prefill_delayer_single_pass.negotiate_should_allow_prefill(
++                    local_prefillable=True,
++                    running_batch=running_bs,
++                    max_prefill_bs=int(self.max_prefill_bs),
++                    max_running_requests=self.max_running_requests,
++                    waiting_queue_len=len(self.waiting_queue),
++                    queued_extend_tokens=est_extend,
++                    chunked_in_flight=False,
++                ):
++                    return None, running_batch
++
++        # Get priority queue
++        self.policy.calc_priority(self.waiting_queue, running_batch)
++
+         # Determine chunked_prefill_size for this batch
+         chunked_prefill_size = self.chunked_prefill_size
+         if self.chunked_req is not None and self.enable_dynamic_chunking:
+--- a/python/sglang/srt/mem_cache/mamba_radix_cache.py
++++ b/python/sglang/srt/mem_cache/mamba_radix_cache.py
+@@ -735,27 +735,69 @@
+                 translate(mamba_value_donated),
+             )
+ 
+-        result = self.insert(
+-            InsertParams(
+-                key=RadixKey(page_aligned_token_ids, req.extra_key),
+-                value=page_aligned_kv_indices,
+-                mamba_value=mamba_value_donated,
+-                prev_prefix_len=req.cache_protected_len,
+-                chunked=chunked,
+-            )
+-        )
+-        new_prefix_len, mamba_exist = result.prefix_len, result.mamba_exist
+-        if mamba_exist:
+-            self._free_mamba_value(mamba_value_donated)
+-
+-        # The prefix indices could be updated, reuse it
+-        match_result = self.match_prefix(
+-            MatchPrefixParams(key=RadixKey(page_aligned_token_ids, req.extra_key))
+-        )
+-        new_indices, new_last_node = (
+-            match_result.device_indices,
+-            match_result.last_device_node,
++        use_single_walk = (
++            type(self).insert is MambaRadixCache.insert
++            and type(self)._insert_helper is MambaRadixCache._insert_helper
++            and type(self).match_prefix is MambaRadixCache.match_prefix
+         )
++        if use_single_walk:
++            (
++                new_prefix_len,
++                mamba_exist,
++                matched_values,
++                new_last_node,
++            ) = self._insert_helper_with_matched(
++                self.root_node,
++                RadixKey(page_aligned_token_ids, req.extra_key),
++                page_aligned_kv_indices,
++                mamba_value_donated,
++                chunked,
++                req.cache_protected_len,
++            )
++            if mamba_exist:
++                self._free_mamba_value(mamba_value_donated)
++
++            # Exact O(tree depth) equivalent of match_prefix()'s _match_post_processor
++            # (cow_mamba=False, req=None), avoiding a second full-sequence walk.
++            if new_last_node is not self.root_node:
++                self.full_lru_list.reset_node_and_parents_mru(
++                    new_last_node, self.root_node
++                )
++                if new_last_node.mamba_value is not None:
++                    self.mamba_lru_list.reset_node_mru(new_last_node)
++                cur_time = get_last_access_time()
++                node_update = new_last_node
++                while node_update:
++                    node_update.last_access_time = cur_time
++                    cur_time -= 0.00001
++                    node_update = node_update.parent
++
++            if matched_values:
++                new_indices = torch.cat(matched_values)
++            else:
++                new_indices = torch.empty((0,), dtype=torch.int64, device=self.device)
++        else:
++            result = self.insert(
++                InsertParams(
++                    key=RadixKey(page_aligned_token_ids, req.extra_key),
++                    value=page_aligned_kv_indices,
++                    mamba_value=mamba_value_donated,
++                    prev_prefix_len=req.cache_protected_len,
++                    chunked=chunked,
++                )
++            )
++            new_prefix_len, mamba_exist = result.prefix_len, result.mamba_exist
++            if mamba_exist:
++                self._free_mamba_value(mamba_value_donated)
++
++            # The prefix indices could be updated, reuse it
++            match_result = self.match_prefix(
++                MatchPrefixParams(key=RadixKey(page_aligned_token_ids, req.extra_key))
++            )
++            new_indices, new_last_node = (
++                match_result.device_indices,
++                match_result.last_device_node,
++            )
+ 
+         if not mamba_exist:
+             assert torch.equal(new_last_node.mamba_value, mamba_value_donated)
+@@ -1228,6 +1270,20 @@
+         chunked: bool = False,
+         prev_prefix_len: int = 0,
+     ) -> Tuple[int, bool]:
++        total_prefix_length, mamba_value_exist, _, _ = self._insert_helper_with_matched(
++            node, key, value, mamba_value, chunked, prev_prefix_len
++        )
++        return total_prefix_length, mamba_value_exist
++
++    def _insert_helper_with_matched(
++        self,
++        node: TreeNode,
++        key: RadixKey,
++        value,
++        mamba_value,
++        chunked: bool = False,
++        prev_prefix_len: int = 0,
++    ) -> Tuple[int, bool, List[torch.Tensor], TreeNode]:
+         # Refresh the full LRU from root to leaf (the whole path is reused as prefix).
+         # The mamba states of these existing nodes were not recomputed this insert, so
+         # the mamba LRU is left untouched here; only genuinely new mamba states (the new
+@@ -1237,11 +1293,12 @@
+         if node != self.root_node:
+             self.full_lru_list.reset_node_mru(node)
+         if len(key) == 0:
+-            return 0, True
++            return 0, True, [], self.root_node
+ 
+         child_key = key.child_key(self.page_size)
+ 
+         total_prefix_length = 0
++        matched_values: List[torch.Tensor] = []
+         while len(key) > 0 and child_key in node.children.keys():
+             node = node.children[child_key]
+             node.last_access_time = get_last_access_time()
+@@ -1265,6 +1322,8 @@
+                 new_node = self._split_node(node.key, node, prefix_len)
+                 node = new_node
+ 
++            matched_values.append(node.value)
++
+             if len(key):
+                 child_key = key.child_key(self.page_size)
+ 
+@@ -1281,18 +1340,22 @@
+             self.full_evictable_size_ += len(value)
+             self.mamba_evictable_size_ += len(mamba_value)
+             self._record_store_event(new_node)
++            last_node = new_node
++            matched_values.append(new_node.value)
+         elif node.mamba_value is None:  # add for mamba tombstone
+             node.mamba_value = mamba_value
+             self.full_lru_list.reset_node_mru(node)
+             self.mamba_lru_list.insert_mru(node)
+             self.mamba_evictable_size_ += len(mamba_value)
+             node.last_access_time = get_last_access_time()
++            last_node = node
+         else:  # mamba value already exists
+             mamba_value_exist = True
+             self.full_lru_list.reset_node_mru(node)
+             node.last_access_time = get_last_access_time()
++            last_node = node
+ 
+-        return total_prefix_length, mamba_value_exist
++        return total_prefix_length, mamba_value_exist, matched_values, last_node
+ 
+     def _iteratively_delete_tombstone_leaf(
+         self, node: TreeNode

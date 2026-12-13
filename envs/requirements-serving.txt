@@ -1,0 +1,14 @@
+# Serving environment (decode benchmark, scorer microbenchmark, Terminal-Bench). Python 3.12, CUDA 13.0, H200 (SM90).
+# Install with:  uv pip install --python <venv>/bin/python --prerelease=allow \
+#   --extra-index-url https://download.pytorch.org/whl/cu130 --index-strategy unsafe-best-match -r envs/requirements-serving.txt
+# Our decode path is applied to this stock SGLang release at import time (sparseattn/decode/_sitecustomize_boot.py).
+sglang[all]==0.5.17
+torch==2.11.0+cu130
+torchvision==0.26.0+cu130
+torchaudio==2.11.0+cu130
+transformers==5.12.1
+flash-linear-attention==0.6.0
+ninja
+aiohttp
+datasets
+nvidia-ml-py

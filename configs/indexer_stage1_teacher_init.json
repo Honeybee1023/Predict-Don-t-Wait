@@ -1,0 +1,17 @@
+[
+  {
+    "_comment": "Stage 1 of the deployed indexer (lookahead 0): D=128, R=2 query sub-heads per KV group, one key per group, Q/K RMSNorm, RoPE on 64 of 128 key dims, mix-LSE scoring, teacher (SVD) initialization, Muon. Stages 2-4 add the 4-layer lookahead (scripts/train_track1_r8_and_l4.py, arm l4_d128_s2_warm_muon).",
+    "name": "s2_ti_rope64_d128_muon_1e3",
+    "per_group_k": true,
+    "k_rms_norm": true,
+    "key_dim": 128,
+    "heads_per_group": 2,
+    "activation": "mix_lse",
+    "rope_mode": "legacy",
+    "rope_dim": 64,
+    "rope_theta": 10000000.0,
+    "teacher_init": "exact_svd",
+    "optimizer": "muon",
+    "lr": 0.001
+  }
+]

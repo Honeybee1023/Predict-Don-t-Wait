@@ -1,0 +1,50 @@
+{
+ "suite": "deployed_l4_d128_mixlse",
+ "steps": 0,
+ "tokens": 0,
+ "recipe_guard_warn": false,
+ "students": {
+  "deployed_l4_d128_s4_r2_mixlse": {
+   "effH": 1.9504,
+   "deadH": 0,
+   "min_share": 0.49695,
+   "max_share": 0.50305,
+   "recipe_guard_warn": false,
+   "val": {
+    "val-swesmith-16384": {
+     "kl": 0.57369,
+     "m1024": 0.8808,
+     "m2048": 0.93971,
+     "m3072": 0.96453,
+     "effH": 1.9492,
+     "deadH": 0,
+     "min_share": 0.498,
+     "max_share": 0.502,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-65536": {
+     "kl": 0.6377,
+     "m1024": 0.8292,
+     "m2048": 0.89589,
+     "m3072": 0.92694,
+     "effH": 1.9493,
+     "deadH": 0,
+     "min_share": 0.49764,
+     "max_share": 0.50236,
+     "recipe_guard_warn": false
+    },
+    "val-swesmith-131072": {
+     "kl": 0.78965,
+     "m1024": 0.69715,
+     "m2048": 0.77642,
+     "m3072": 0.81773,
+     "effH": 1.9504,
+     "deadH": 0,
+     "min_share": 0.49695,
+     "max_share": 0.50305,
+     "recipe_guard_warn": false
+    }
+   }
+  }
+ }
+}

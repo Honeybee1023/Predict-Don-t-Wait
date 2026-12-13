@@ -1,0 +1,765 @@
+{
+  "version": "v2_fp8_empirical_lpt",
+  "created_at": "2026-12-01T08:12:22Z",
+  "formula": "0.7 * p75 + 0.3 * max",
+  "n_tasks": 89,
+  "source_summaries": [
+    {
+      "path": "results/tb21_fp8_block128_p4_5_k2048_x2_20261128/final_summary.json",
+      "arm": "sglang_fp8_block128_p4_5_l4polished_k2048_m25_x2",
+      "repeats": 2,
+      "n_trials": 178,
+      "avg_at_5_pct": 79.21,
+      "e2e_wall_min": 113.91
+    },
+    {
+      "path": "results/tb21_fp8_lossless_ab_20261128/slot0_fp8_sparse_l4_k2048/final_summary.json",
+      "arm": "sglang_fp8_lossless_sparse_l4_k2048_c40_x2",
+      "repeats": 2,
+      "n_trials": 178,
+      "avg_at_5_pct": 78.65,
+      "e2e_wall_min": 76.1
+    },
+    {
+      "path": "results/tb21_fp8_lossless_ab_20261128/slot1_fp8_dense/final_summary.json",
+      "arm": "sglang_fp8_lossless_dense_c40_x2",
+      "repeats": 2,
+      "n_trials": 178,
+      "avg_at_5_pct": 76.4,
+      "e2e_wall_min": 78.53
+    },
+    {
+      "path": "results/tb21_p7_qfusv2_gdncuda_c64_x2_20261129/final_summary.json",
+      "arm": "sglang_fp8_p7_qfusv2_gdncuda_k2048_c64_x2_v2",
+      "repeats": 2,
+      "n_trials": 178,
+      "avg_at_5_pct": 71.35,
+      "e2e_wall_min": 135.36
+    },
+    {
+      "path": "results/tb21_wave5_bf69788_c40_x2_v3_summary.json",
+      "arm": "sglang_fp8_wave5_bf69788_c40_x2_v3",
+      "repeats": 2,
+      "n_trials": 178,
+      "avg_at_5_pct": 71.91,
+      "e2e_wall_min": 100.26
+    }
+  ],
+  "tasks": [
+    "regex-chess",
+    "make-mips-interpreter",
+    "path-tracing-reverse",
+    "winning-avg-corewars",
+    "path-tracing",
+    "compile-compcert",
+    "train-fasttext",
+    "mailman",
+    "feal-linear-cryptanalysis",
+    "schemelike-metacircular-eval",
+    "caffe-cifar-10",
+    "circuit-fibsqrt",
+    "build-pov-ray",
+    "feal-differential-cryptanalysis",
+    "mcmc-sampling-stan",
+    "dna-assembly",
+    "extract-moves-from-video",
+    "make-doom-for-mips",
+    "gpt2-codegolf",
+    "largest-eigenval",
+    "protein-assembly",
+    "install-windows-3.11",
+    "sam-cell-seg",
+    "mteb-leaderboard",
+    "write-compressor",
+    "adaptive-rejection-sampler",
+    "video-processing",
+    "tune-mjcf",
+    "git-multibranch",
+    "gcode-to-text",
+    "query-optimize",
+    "torch-pipeline-parallelism",
+    "build-cython-ext",
+    "fix-ocaml-gc",
+    "custom-memory-heap-crash",
+    "rstan-to-pystan",
+    "qemu-alpine-ssh",
+    "chess-best-move",
+    "llm-inference-batching-scheduler",
+    "polyglot-rust-c",
+    "overfull-hbox",
+    "sanitize-git-repo",
+    "qemu-startup",
+    "model-extraction-relu-logits",
+    "cobol-modernization",
+    "filter-js-from-html",
+    "torch-tensor-parallelism",
+    "configure-git-webserver",
+    "sparql-university",
+    "dna-insert",
+    "reshard-c4-data",
+    "code-from-image",
+    "merge-diff-arc-agi-task",
+    "large-scale-text-editing",
+    "break-filter-js-from-html",
+    "financial-document-processor",
+    "crack-7z-hash",
+    "mteb-retrieve",
+    "count-dataset-tokens",
+    "polyglot-c-py",
+    "nginx-request-logging",
+    "portfolio-optimization",
+    "raman-fitting",
+    "pytorch-model-cli",
+    "headless-terminal",
+    "sqlite-with-gcov",
+    "bn-fit-modify",
+    "build-pmars",
+    "pypi-server",
+    "cancel-async-tasks",
+    "password-recovery",
+    "pytorch-model-recovery",
+    "regex-log",
+    "hf-model-inference",
+    "distribution-search",
+    "extract-elf",
+    "db-wal-recovery",
+    "sqlite-db-truncate",
+    "fix-code-vulnerability",
+    "kv-store-grpc",
+    "prove-plus-comm",
+    "openssl-selfsigned-cert",
+    "log-summary-date-ranges",
+    "modernize-scientific-stack",
+    "constraints-scheduling",
+    "multi-source-data-merger",
+    "git-leak-recovery",
+    "fix-git",
+    "vulnerable-secret"
+  ],
+  "scores_sec": {
+    "regex-chess": {
+      "score_s": 5110.6,
+      "p75_s": 4592.0,
+      "max_s": 6320.8,
+      "mean_s": 4675.1,
+      "n_runs": 5
+    },
+    "make-mips-interpreter": {
+      "score_s": 4551.7,
+      "p75_s": 4550.4,
+      "max_s": 4554.8,
+      "mean_s": 4427.5,
+      "n_runs": 5
+    },
+    "path-tracing-reverse": {
+      "score_s": 4249.8,
+      "p75_s": 4129.0,
+      "max_s": 4531.7,
+      "mean_s": 3467.0,
+      "n_runs": 5
+    },
+    "winning-avg-corewars": {
+      "score_s": 4015.4,
+      "p75_s": 3818.6,
+      "max_s": 4474.6,
+      "mean_s": 3344.3,
+      "n_runs": 5
+    },
+    "path-tracing": {
+      "score_s": 3850.3,
+      "p75_s": 3558.3,
+      "max_s": 4531.8,
+      "mean_s": 2331.0,
+      "n_runs": 5
+    },
+    "compile-compcert": {
+      "score_s": 3753.5,
+      "p75_s": 3704.1,
+      "max_s": 3868.9,
+      "mean_s": 3303.0,
+      "n_runs": 5
+    },
+    "train-fasttext": {
+      "score_s": 3579.5,
+      "p75_s": 3342.0,
+      "max_s": 4133.7,
+      "mean_s": 3025.9,
+      "n_runs": 5
+    },
+    "mailman": {
+      "score_s": 3500.0,
+      "p75_s": 1945.1,
+      "max_s": 3360.0,
+      "mean_s": 1713.0,
+      "n_runs": 5,
+      "promoted_reason": "w8b_c64 56-min solo tail (98.2% of 2473.8s GPU idle tail)"
+    },
+    "feal-linear-cryptanalysis": {
+      "score_s": 3452.4,
+      "p75_s": 3294.7,
+      "max_s": 3820.5,
+      "mean_s": 2438.2,
+      "n_runs": 5
+    },
+    "schemelike-metacircular-eval": {
+      "score_s": 3374.0,
+      "p75_s": 3216.2,
+      "max_s": 3742.2,
+      "mean_s": 2765.5,
+      "n_runs": 5
+    },
+    "caffe-cifar-10": {
+      "score_s": 3367.1,
+      "p75_s": 3120.8,
+      "max_s": 3941.9,
+      "mean_s": 2972.5,
+      "n_runs": 5
+    },
+    "circuit-fibsqrt": {
+      "score_s": 3136.3,
+      "p75_s": 2984.6,
+      "max_s": 3490.2,
+      "mean_s": 2635.6,
+      "n_runs": 5
+    },
+    "build-pov-ray": {
+      "score_s": 3086.0,
+      "p75_s": 2893.1,
+      "max_s": 3536.1,
+      "mean_s": 2646.5,
+      "n_runs": 5
+    },
+    "feal-differential-cryptanalysis": {
+      "score_s": 2730.2,
+      "p75_s": 2323.5,
+      "max_s": 3679.1,
+      "mean_s": 1899.3,
+      "n_runs": 5
+    },
+    "mcmc-sampling-stan": {
+      "score_s": 2641.4,
+      "p75_s": 2600.8,
+      "max_s": 2736.0,
+      "mean_s": 2398.1,
+      "n_runs": 5
+    },
+    "dna-assembly": {
+      "score_s": 2533.6,
+      "p75_s": 2189.1,
+      "max_s": 3337.4,
+      "mean_s": 2033.2,
+      "n_runs": 5
+    },
+    "extract-moves-from-video": {
+      "score_s": 2521.2,
+      "p75_s": 2280.1,
+      "max_s": 3083.9,
+      "mean_s": 2043.7,
+      "n_runs": 5
+    },
+    "make-doom-for-mips": {
+      "score_s": 2454.0,
+      "p75_s": 2453.2,
+      "max_s": 2456.0,
+      "mean_s": 2347.5,
+      "n_runs": 5
+    },
+    "gpt2-codegolf": {
+      "score_s": 2419.3,
+      "p75_s": 2416.8,
+      "max_s": 2425.1,
+      "mean_s": 2395.8,
+      "n_runs": 5
+    },
+    "largest-eigenval": {
+      "score_s": 2409.7,
+      "p75_s": 2409.6,
+      "max_s": 2409.9,
+      "mean_s": 1470.3,
+      "n_runs": 5
+    },
+    "protein-assembly": {
+      "score_s": 2401.1,
+      "p75_s": 2086.9,
+      "max_s": 3134.1,
+      "mean_s": 1744.3,
+      "n_runs": 5
+    },
+    "install-windows-3.11": {
+      "score_s": 2318.6,
+      "p75_s": 1363.8,
+      "max_s": 4546.3,
+      "mean_s": 1588.3,
+      "n_runs": 5
+    },
+    "sam-cell-seg": {
+      "score_s": 2290.9,
+      "p75_s": 1809.3,
+      "max_s": 3414.5,
+      "mean_s": 1771.7,
+      "n_runs": 5
+    },
+    "mteb-leaderboard": {
+      "score_s": 2282.7,
+      "p75_s": 2105.9,
+      "max_s": 2695.1,
+      "mean_s": 1880.4,
+      "n_runs": 5
+    },
+    "write-compressor": {
+      "score_s": 2265.4,
+      "p75_s": 2237.3,
+      "max_s": 2331.0,
+      "mean_s": 1913.8,
+      "n_runs": 5
+    },
+    "adaptive-rejection-sampler": {
+      "score_s": 2030.4,
+      "p75_s": 1876.3,
+      "max_s": 2390.0,
+      "mean_s": 1713.8,
+      "n_runs": 5
+    },
+    "video-processing": {
+      "score_s": 1751.4,
+      "p75_s": 1565.9,
+      "max_s": 2184.2,
+      "mean_s": 1220.1,
+      "n_runs": 5
+    },
+    "tune-mjcf": {
+      "score_s": 1682.8,
+      "p75_s": 1570.3,
+      "max_s": 1945.3,
+      "mean_s": 1267.7,
+      "n_runs": 5
+    },
+    "git-multibranch": {
+      "score_s": 1664.1,
+      "p75_s": 1604.9,
+      "max_s": 1802.3,
+      "mean_s": 1219.6,
+      "n_runs": 5
+    },
+    "gcode-to-text": {
+      "score_s": 1466.9,
+      "p75_s": 1437.5,
+      "max_s": 1535.4,
+      "mean_s": 1281.6,
+      "n_runs": 5
+    },
+    "query-optimize": {
+      "score_s": 1416.5,
+      "p75_s": 1220.8,
+      "max_s": 1873.1,
+      "mean_s": 1281.3,
+      "n_runs": 5
+    },
+    "torch-pipeline-parallelism": {
+      "score_s": 1415.4,
+      "p75_s": 1347.5,
+      "max_s": 1573.9,
+      "mean_s": 1228.3,
+      "n_runs": 5
+    },
+    "build-cython-ext": {
+      "score_s": 1380.6,
+      "p75_s": 1314.8,
+      "max_s": 1534.2,
+      "mean_s": 1169.0,
+      "n_runs": 5
+    },
+    "fix-ocaml-gc": {
+      "score_s": 1229.5,
+      "p75_s": 1086.4,
+      "max_s": 1563.5,
+      "mean_s": 975.2,
+      "n_runs": 5
+    },
+    "custom-memory-heap-crash": {
+      "score_s": 1204.5,
+      "p75_s": 842.9,
+      "max_s": 2048.3,
+      "mean_s": 866.4,
+      "n_runs": 5
+    },
+    "rstan-to-pystan": {
+      "score_s": 1153.0,
+      "p75_s": 1127.4,
+      "max_s": 1212.8,
+      "mean_s": 976.6,
+      "n_runs": 5
+    },
+    "qemu-alpine-ssh": {
+      "score_s": 1144.0,
+      "p75_s": 976.2,
+      "max_s": 1535.5,
+      "mean_s": 830.8,
+      "n_runs": 5
+    },
+    "chess-best-move": {
+      "score_s": 1143.1,
+      "p75_s": 1055.2,
+      "max_s": 1348.3,
+      "mean_s": 927.1,
+      "n_runs": 5
+    },
+    "llm-inference-batching-scheduler": {
+      "score_s": 1139.4,
+      "p75_s": 635.8,
+      "max_s": 2314.4,
+      "mean_s": 874.8,
+      "n_runs": 5
+    },
+    "polyglot-rust-c": {
+      "score_s": 1093.9,
+      "p75_s": 1054.1,
+      "max_s": 1186.9,
+      "mean_s": 678.8,
+      "n_runs": 5
+    },
+    "overfull-hbox": {
+      "score_s": 1070.1,
+      "p75_s": 1048.6,
+      "max_s": 1120.3,
+      "mean_s": 730.8,
+      "n_runs": 5
+    },
+    "sanitize-git-repo": {
+      "score_s": 1050.3,
+      "p75_s": 974.1,
+      "max_s": 1228.1,
+      "mean_s": 767.0,
+      "n_runs": 5
+    },
+    "qemu-startup": {
+      "score_s": 986.7,
+      "p75_s": 943.6,
+      "max_s": 1087.2,
+      "mean_s": 824.9,
+      "n_runs": 5
+    },
+    "model-extraction-relu-logits": {
+      "score_s": 934.6,
+      "p75_s": 910.2,
+      "max_s": 991.6,
+      "mean_s": 717.1,
+      "n_runs": 5
+    },
+    "cobol-modernization": {
+      "score_s": 908.7,
+      "p75_s": 840.4,
+      "max_s": 1068.1,
+      "mean_s": 640.1,
+      "n_runs": 5
+    },
+    "filter-js-from-html": {
+      "score_s": 844.5,
+      "p75_s": 787.4,
+      "max_s": 977.8,
+      "mean_s": 679.0,
+      "n_runs": 5
+    },
+    "torch-tensor-parallelism": {
+      "score_s": 833.2,
+      "p75_s": 826.0,
+      "max_s": 849.9,
+      "mean_s": 578.4,
+      "n_runs": 5
+    },
+    "configure-git-webserver": {
+      "score_s": 805.5,
+      "p75_s": 766.3,
+      "max_s": 897.0,
+      "mean_s": 623.1,
+      "n_runs": 5
+    },
+    "sparql-university": {
+      "score_s": 762.4,
+      "p75_s": 685.5,
+      "max_s": 941.8,
+      "mean_s": 487.6,
+      "n_runs": 5
+    },
+    "dna-insert": {
+      "score_s": 747.4,
+      "p75_s": 713.6,
+      "max_s": 826.3,
+      "mean_s": 579.2,
+      "n_runs": 5
+    },
+    "reshard-c4-data": {
+      "score_s": 735.1,
+      "p75_s": 669.0,
+      "max_s": 889.5,
+      "mean_s": 633.4,
+      "n_runs": 5
+    },
+    "code-from-image": {
+      "score_s": 613.9,
+      "p75_s": 578.1,
+      "max_s": 697.3,
+      "mean_s": 451.8,
+      "n_runs": 5
+    },
+    "merge-diff-arc-agi-task": {
+      "score_s": 613.6,
+      "p75_s": 556.6,
+      "max_s": 746.5,
+      "mean_s": 396.5,
+      "n_runs": 5
+    },
+    "large-scale-text-editing": {
+      "score_s": 612.5,
+      "p75_s": 535.4,
+      "max_s": 792.4,
+      "mean_s": 492.8,
+      "n_runs": 5
+    },
+    "break-filter-js-from-html": {
+      "score_s": 601.2,
+      "p75_s": 550.1,
+      "max_s": 720.5,
+      "mean_s": 447.3,
+      "n_runs": 5
+    },
+    "financial-document-processor": {
+      "score_s": 581.0,
+      "p75_s": 476.8,
+      "max_s": 824.0,
+      "mean_s": 475.7,
+      "n_runs": 5
+    },
+    "crack-7z-hash": {
+      "score_s": 571.5,
+      "p75_s": 212.6,
+      "max_s": 1408.9,
+      "mean_s": 434.1,
+      "n_runs": 5
+    },
+    "mteb-retrieve": {
+      "score_s": 539.9,
+      "p75_s": 453.8,
+      "max_s": 740.9,
+      "mean_s": 419.3,
+      "n_runs": 5
+    },
+    "count-dataset-tokens": {
+      "score_s": 525.2,
+      "p75_s": 386.9,
+      "max_s": 847.9,
+      "mean_s": 451.0,
+      "n_runs": 5
+    },
+    "polyglot-c-py": {
+      "score_s": 521.1,
+      "p75_s": 465.0,
+      "max_s": 651.9,
+      "mean_s": 430.2,
+      "n_runs": 5
+    },
+    "nginx-request-logging": {
+      "score_s": 513.5,
+      "p75_s": 511.8,
+      "max_s": 517.6,
+      "mean_s": 434.9,
+      "n_runs": 5
+    },
+    "portfolio-optimization": {
+      "score_s": 511.0,
+      "p75_s": 506.6,
+      "max_s": 521.4,
+      "mean_s": 426.3,
+      "n_runs": 5
+    },
+    "raman-fitting": {
+      "score_s": 503.5,
+      "p75_s": 479.7,
+      "max_s": 559.2,
+      "mean_s": 397.8,
+      "n_runs": 5
+    },
+    "pytorch-model-cli": {
+      "score_s": 491.2,
+      "p75_s": 484.4,
+      "max_s": 507.2,
+      "mean_s": 394.0,
+      "n_runs": 5
+    },
+    "headless-terminal": {
+      "score_s": 430.4,
+      "p75_s": 409.3,
+      "max_s": 479.7,
+      "mean_s": 357.3,
+      "n_runs": 5
+    },
+    "sqlite-with-gcov": {
+      "score_s": 415.7,
+      "p75_s": 355.5,
+      "max_s": 556.2,
+      "mean_s": 373.2,
+      "n_runs": 5
+    },
+    "bn-fit-modify": {
+      "score_s": 406.9,
+      "p75_s": 353.7,
+      "max_s": 530.9,
+      "mean_s": 378.0,
+      "n_runs": 5
+    },
+    "build-pmars": {
+      "score_s": 406.0,
+      "p75_s": 389.7,
+      "max_s": 444.0,
+      "mean_s": 317.3,
+      "n_runs": 5
+    },
+    "pypi-server": {
+      "score_s": 374.6,
+      "p75_s": 275.7,
+      "max_s": 605.4,
+      "mean_s": 298.4,
+      "n_runs": 5
+    },
+    "cancel-async-tasks": {
+      "score_s": 360.8,
+      "p75_s": 274.1,
+      "max_s": 563.2,
+      "mean_s": 263.8,
+      "n_runs": 5
+    },
+    "password-recovery": {
+      "score_s": 359.5,
+      "p75_s": 319.6,
+      "max_s": 452.5,
+      "mean_s": 290.3,
+      "n_runs": 5
+    },
+    "pytorch-model-recovery": {
+      "score_s": 350.5,
+      "p75_s": 346.3,
+      "max_s": 360.3,
+      "mean_s": 293.0,
+      "n_runs": 5
+    },
+    "regex-log": {
+      "score_s": 308.3,
+      "p75_s": 297.2,
+      "max_s": 334.1,
+      "mean_s": 228.9,
+      "n_runs": 5
+    },
+    "hf-model-inference": {
+      "score_s": 298.5,
+      "p75_s": 289.8,
+      "max_s": 318.8,
+      "mean_s": 262.4,
+      "n_runs": 5
+    },
+    "distribution-search": {
+      "score_s": 296.6,
+      "p75_s": 266.2,
+      "max_s": 367.6,
+      "mean_s": 230.9,
+      "n_runs": 5
+    },
+    "extract-elf": {
+      "score_s": 281.8,
+      "p75_s": 265.1,
+      "max_s": 320.8,
+      "mean_s": 270.4,
+      "n_runs": 5
+    },
+    "db-wal-recovery": {
+      "score_s": 214.1,
+      "p75_s": 199.5,
+      "max_s": 248.2,
+      "mean_s": 158.1,
+      "n_runs": 5
+    },
+    "sqlite-db-truncate": {
+      "score_s": 197.3,
+      "p75_s": 150.1,
+      "max_s": 307.4,
+      "mean_s": 157.2,
+      "n_runs": 5
+    },
+    "fix-code-vulnerability": {
+      "score_s": 192.9,
+      "p75_s": 138.8,
+      "max_s": 319.0,
+      "mean_s": 152.1,
+      "n_runs": 5
+    },
+    "kv-store-grpc": {
+      "score_s": 178.6,
+      "p75_s": 173.3,
+      "max_s": 190.9,
+      "mean_s": 146.1,
+      "n_runs": 5
+    },
+    "prove-plus-comm": {
+      "score_s": 155.8,
+      "p75_s": 155.8,
+      "max_s": 155.8,
+      "mean_s": 125.5,
+      "n_runs": 5
+    },
+    "openssl-selfsigned-cert": {
+      "score_s": 136.3,
+      "p75_s": 135.5,
+      "max_s": 138.1,
+      "mean_s": 115.3,
+      "n_runs": 5
+    },
+    "log-summary-date-ranges": {
+      "score_s": 121.1,
+      "p75_s": 118.5,
+      "max_s": 127.3,
+      "mean_s": 91.2,
+      "n_runs": 5
+    },
+    "modernize-scientific-stack": {
+      "score_s": 112.3,
+      "p75_s": 89.8,
+      "max_s": 164.8,
+      "mean_s": 88.5,
+      "n_runs": 5
+    },
+    "constraints-scheduling": {
+      "score_s": 112.2,
+      "p75_s": 110.1,
+      "max_s": 117.0,
+      "mean_s": 92.1,
+      "n_runs": 5
+    },
+    "multi-source-data-merger": {
+      "score_s": 111.2,
+      "p75_s": 98.8,
+      "max_s": 140.0,
+      "mean_s": 97.7,
+      "n_runs": 5
+    },
+    "git-leak-recovery": {
+      "score_s": 103.3,
+      "p75_s": 101.9,
+      "max_s": 106.7,
+      "mean_s": 86.5,
+      "n_runs": 5
+    },
+    "fix-git": {
+      "score_s": 95.8,
+      "p75_s": 82.2,
+      "max_s": 127.4,
+      "mean_s": 80.8,
+      "n_runs": 5
+    },
+    "vulnerable-secret": {
+      "score_s": 72.8,
+      "p75_s": 72.6,
+      "max_s": 73.3,
+      "mean_s": 61.6,
+      "n_runs": 5
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+ "_note": "The raw final_summary.json of the sparse arm was not archived. These values are transcribed from the paired 445-vs-445 run report written when both arms finished (same driver, same fields as dense_fp8_final_summary.json). They cannot be recomputed from per-trial data in this repository.",
+ "benchmark": "Terminal-Bench 2.1",
+ "arm": "sglang_fp8_v2_sparse_d128_s4",
+ "n_tasks": 89,
+ "repeats": 5,
+ "n_trials": 445,
+ "concurrency": 128,
+ "passed_trials": 321,
+ "avg_at_5_pct": 72.13,
+ "std_across_5_repeats_pct": 3.5,
+ "pass_at_5_tasks": 79,
+ "pass_all_5_tasks": 45,
+ "agent_timeouts": 50,
+ "non_timeout_exceptions": 2,
+ "non_timeout_trials": 395,
+ "non_timeout_pass_pct": 79.75,
+ "e2e_wall_s": 7657.8,
+ "e2e_wall_min": 127.63,
+ "e2e_output_tok_per_s": 4342.94,
+ "total_completion_tokens": 33257252,
+ "total_calls": 18069,
+ "calls_gt_128k": 5707,
+ "mean_call_latency_s": 16.67,
+ "per_task_mean_duration_mean_s": 1287.3,
+ "solved_by_wall_clock_min": {"30": 26.29, "45": 37.53, "60": 53.26, "75": 67.42, "90": 71.01, "120": 72.13},
+ "paired_vs_dense": {
+  "avg_at_5_diff_pp": 1.35,
+  "ci95_pp": [-2.47, 5.17],
+  "ci_method": "task-level paired bootstrap, 5000 resamples, seed 42",
+  "tasks_sparse_better": 22,
+  "tasks_tied": 49,
+  "tasks_dense_better": 18,
+  "per_task_speedup_median": 1.506,
+  "per_task_speedup_median_method": "numpy percentile, method='weibull'",
+  "tasks_faster": 74
+ },
+ "nvml_8gpu": {
+  "_note": "Node-level NVML telemetry (gpu_engine_telemetry.py, 2 s samples); the raw series was not archived.",
+  "dense": {"energy_kwh": 8.75, "mean_hbm_util_pct": 35.8, "output_tok_per_joule": 0.888},
+  "sparse": {"energy_kwh": 7.25, "mean_hbm_util_pct": 24.2, "output_tok_per_joule": 1.274}
+ }
+}

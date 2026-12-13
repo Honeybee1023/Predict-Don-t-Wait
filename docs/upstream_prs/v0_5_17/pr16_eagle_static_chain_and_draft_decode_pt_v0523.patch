@@ -1,0 +1,358 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #16: Zero-Alloc Static topk==1 EAGLE Chain Tables & FA3 DRAFT_DECODE
+#         topk>1 Fused On-Device Page-Table Builder
+#
+# Motivation:
+#   Two zero-math-change hot-path inefficiencies remain in SGLang 0.5.23's
+#   EAGLE-3 speculative decoding pipeline:
+#     1. `speculative/eagle_utils.py` (`build_tree_kernel_efficient`) &
+#        `speculative/eagle_worker_common.py` (`build_eagle_verify_input`):
+#        On every `topk == 1` linear-chain step (`num_verify_tokens ==
+#        spec_steps + 1`), upstream unconditionally fills `verify_mask.buffer`
+#        with `True` (even when `verify_mask.is_read == False` on FA3 / MLA /
+#        DSV4), allocates and `-1`-memsets a `(3, bs, D)` `retrieve_buf`,
+#        allocates `positions`, and launches `sgl_build_tree_kernel_efficient`
+#        to recompute the exact same constant linear-chain tables every step.
+#     2. `layers/attention/flashattention_backend.py`
+#        (`_apply_cuda_graph_metadata`, `DRAFT_DECODE` `topk > 1` branch):
+#        Under sync-free overlap (`seq_lens_cpu is None`), `metadata.max_seq_len_k`
+#        falls back to `self.max_context_len` (e.g., 262,144 tokens) and gathers
+#        the full-width `req_to_token` slice + floor-div temporary allocation +
+#        `copy_` on every draft-decode CG replay — even though `TARGET_VERIFY`
+#        directly below already builds the page table on device with
+#        `build_trtllm_mha_page_table(...)`.
+#
+# Fix & Safety Invariants:
+#   - `eagle_utils.py` & `eagle_worker_common.py` (Part A — `topk == 1` chain):
+#     * Cache strictly immutable, C-contiguous per-`(device, num_verify_tokens)`
+#       constant tables (`retrieve_index`, `retrieve_next_token`,
+#       `retrieve_next_sibling`, causal lower-triangular `QLEN_ONLY`
+#       `tree_mask`, `step_offsets`, and `FULL_MASK` index offset vectors) in
+#       `_Topk1StaticChainTables` (growing geometrically by replacing the cache
+#       entry without mutating any live slice).
+#     * Overlap-schedule safety: dynamic per-step tensors (`positions` via 1
+#       fused `(seq_lens.reshape(bs, 1) + step_offsets).reshape(-1)`,
+#       `draft_tokens`, and newly allocated `FULL_MASK` `tree_mask`) are freshly
+#       allocated per call and NEVER alias across overlapping steps.
+#     * When `verify_mask.is_read == False` in `QLEN_ONLY` mode,
+#       `build_eagle_verify_input` passes `tree_mask_buf=None` so
+#       `build_tree_kernel_efficient` returns the cached read-only causal mask
+#       with zero buffer writes; when `tree_mask_buf` is passed with
+#       `fill_prefix_mask=True`, it populates `tree_mask_buf` bit-identically in
+#       place.
+#     * Cleanly falls back to upstream `sgl_build_tree_kernel_efficient` for
+#       `topk > 1`, `num_verify_tokens != spec_steps + 1`,
+#       `TreeMaskMode.QLEN_ONLY_BITPACKING`, or non-standard tensor shapes.
+#   - `flashattention_backend.py` (Part B — `DRAFT_DECODE` `topk > 1`):
+#     * Replace the full-width `req_to_token` gather/div/copy with on-device
+#       `build_trtllm_mha_page_table(...)` sliced to
+#       `min(metadata.page_table.shape[1], self.max_num_pages)` (preserving CG
+#       `data_ptr()` and row stride while shrinking the Triton grid to
+#       `max_num_pages` columns) whenever `(not has_swa or full_to_swa is not
+#       None) and (4096 % self.page_size == 0)`, falling back cleanly for
+#       `UnifiedSWAKVPool` and non-divisor `page_size`.
+#   - Zero external dependencies, 100% TP-deterministic, and cleanly stacks on
+#     top of PR #1-#15 with --fuzz=0 (commutative with PR #13 and PR #14).
+#
+# Apply to sgl-project/sglang repo root:
+#   git apply docs/upstream_prs/pr16_eagle_static_chain_and_draft_decode_pt_v0523.patch
+#   # or: patch --dry-run -p1 --fuzz=0 < docs/upstream_prs/pr16_eagle_static_chain_and_draft_decode_pt_v0523.patch
+# Apply to installed site-packages/:
+#   patch --dry-run -p2 --fuzz=0 < docs/upstream_prs/pr16_eagle_static_chain_and_draft_decode_pt_v0523.patch
+#
+--- a/python/sglang/srt/speculative/eagle_utils.py
++++ b/python/sglang/srt/speculative/eagle_utils.py
+@@ -141,6 +141,159 @@
+     return TreeMaskMode.QLEN_ONLY if _is_cpu else TreeMaskMode.FULL_MASK
+ 
+ 
++_TOPK1_STATIC_CHAIN_MIN_CAP = 64
++_TOPK1_STATIC_CHAIN_CACHE: dict[Tuple[torch.device, int], "_Topk1StaticChainTables"] = {}
++
++
++class _Topk1StaticChainTables:
++    """Immutable cached constant tables for linear-chain (topk == 1) verification.
++
++    Every tensor held here is strictly read-only across steps, so returning
++    ``[:bs]`` views is safe under overlap scheduling (dynamic ``positions`` and
++    ``draft_tokens`` are freshly computed per step and never alias).
++    """
++
++    __slots__ = (
++        "bs_cap",
++        "retrieve_index",
++        "retrieve_next_token",
++        "retrieve_next_sibling",
++        "qlen_tree_mask",
++        "step_offsets",
++        "batch_offsets_dd",
++        "upper_row_mult",
++        "upper_col_off",
++        "all_row_mult",
++        "all_col_off",
++    )
++
++    def __init__(self, device: torch.device, num_verify_tokens: int, bs_cap: int):
++        d = int(num_verify_tokens)
++        cap = max(int(bs_cap), 1)
++        self.bs_cap = cap
++        self.retrieve_index = torch.arange(
++            cap * d, dtype=torch.long, device=device
++        ).view(cap, d)
++        next_row = torch.full((d,), -1, dtype=torch.long, device=device)
++        if d > 1:
++            next_row[:-1] = torch.arange(1, d, dtype=torch.long, device=device)
++        self.retrieve_next_token = next_row.unsqueeze(0).repeat(cap, 1)
++        self.retrieve_next_sibling = torch.full(
++            (cap, d), -1, dtype=torch.long, device=device
++        )
++        tril = torch.tril(torch.ones((d, d), dtype=torch.bool, device=device))
++        self.qlen_tree_mask = tril.reshape(1, d * d).repeat(cap, 1).reshape(-1)
++        self.step_offsets = torch.arange(d, dtype=torch.long, device=device).unsqueeze(0)
++        self.batch_offsets_dd = (
++            torch.arange(cap, dtype=torch.long, device=device) * (d * d)
++        )
++        r_upper, c_upper = torch.triu_indices(d, d, offset=1, device=device)
++        self.upper_row_mult = (r_upper + 1).unsqueeze(0)
++        self.upper_col_off = (r_upper * d + c_upper).unsqueeze(0)
++        rows = torch.arange(d, dtype=torch.long, device=device)
++        all_r = rows.repeat_interleave(d)
++        all_c = rows.repeat(d)
++        self.all_row_mult = (all_r + 1).unsqueeze(0)
++        self.all_col_off = (all_r * d + all_c).unsqueeze(0)
++
++
++def _get_topk1_static_chain_tables(
++    device: torch.device, num_verify_tokens: int, min_bs: int
++) -> _Topk1StaticChainTables:
++    key = (device, int(num_verify_tokens))
++    tables = _TOPK1_STATIC_CHAIN_CACHE.get(key)
++    if tables is None or min_bs > tables.bs_cap:
++        new_cap = max(int(min_bs), _TOPK1_STATIC_CHAIN_MIN_CAP)
++        if tables is not None:
++            new_cap = max(new_cap, tables.bs_cap * 2)
++        tables = _Topk1StaticChainTables(device, num_verify_tokens, new_cap)
++        _TOPK1_STATIC_CHAIN_CACHE[key] = tables
++    return tables
++
++
++def _build_tree_topk1_static_chain(
++    bonus_tokens: torch.Tensor,
++    draft_tokens: torch.Tensor,
++    seq_lens: torch.Tensor,
++    seq_lens_sum: int,
++    num_verify_tokens: int,
++    tree_mask_mode: TreeMaskMode,
++    tree_mask_buf: Optional[torch.Tensor],
++    fill_prefix_mask: bool,
++):
++    draft_tokens = torch.cat((bonus_tokens.unsqueeze(1), draft_tokens), dim=1).flatten()
++    bs = seq_lens.numel()
++    device = seq_lens.device
++    d = int(num_verify_tokens)
++
++    tables = _get_topk1_static_chain_tables(device, d, bs)
++    retrieve_index = tables.retrieve_index[:bs]
++    retrieve_next_token = tables.retrieve_next_token[:bs]
++    retrieve_next_sibling = tables.retrieve_next_sibling[:bs]
++    positions = (seq_lens.reshape(bs, 1) + tables.step_offsets).reshape(-1)
++
++    if tree_mask_mode == TreeMaskMode.QLEN_ONLY:
++        n_cells = bs * d * d
++        if tree_mask_buf is None or not fill_prefix_mask:
++            tree_mask = tables.qlen_tree_mask[:n_cells]
++            if tree_mask_buf is not None and tree_mask_buf.dtype != torch.bool:
++                tree_mask = tree_mask.to(tree_mask_buf.dtype)
++        else:
++            tree_mask = tree_mask_buf
++            if n_cells > 0:
++                src = tables.qlen_tree_mask[:n_cells]
++                if tree_mask.dtype != torch.bool:
++                    src = src.to(tree_mask.dtype)
++                tree_mask[:n_cells].copy_(src)
++            if n_cells < tree_mask.numel():
++                tree_mask[n_cells:].fill_(True)
++    elif tree_mask_mode == TreeMaskMode.FULL_MASK:
++        if tree_mask_buf is not None:
++            tree_mask = tree_mask_buf
++            if fill_prefix_mask:
++                tree_mask.fill_(True)
++        else:
++            mask_shape = (seq_lens_sum * d + d * d * bs,)
++            tree_mask = (
++                torch.full(mask_shape, True, dtype=torch.bool, device=device)
++                if fill_prefix_mask
++                else torch.empty(mask_shape, dtype=torch.bool, device=device)
++            )
++        if bs > 0:
++            seq_lens_i64 = seq_lens.reshape(bs).to(torch.long)
++            prefix_sum = torch.cumsum(seq_lens_i64, dim=0) - seq_lens_i64
++            seq_tree_idx = tables.batch_offsets_dd[:bs] + prefix_sum * d
++            if fill_prefix_mask:
++                if tables.upper_row_mult.numel() > 0:
++                    false_idx = (
++                        seq_tree_idx.unsqueeze(1)
++                        + seq_lens_i64.unsqueeze(1) * tables.upper_row_mult
++                        + tables.upper_col_off
++                    ).reshape(-1)
++                    tree_mask.index_fill_(0, false_idx, False)
++            else:
++                cell_idx = (
++                    seq_tree_idx.unsqueeze(1)
++                    + seq_lens_i64.unsqueeze(1) * tables.all_row_mult
++                    + tables.all_col_off
++                ).reshape(-1)
++                vals = tables.qlen_tree_mask[: bs * d * d]
++                if tree_mask.dtype != torch.bool:
++                    vals = vals.to(tree_mask.dtype)
++                tree_mask[cell_idx] = vals
++    else:
++        raise NotImplementedError(f"Invalid tree mask: {tree_mask_mode=}")
++
++    return (
++        tree_mask,
++        positions,
++        retrieve_index,
++        retrieve_next_token,
++        retrieve_next_sibling,
++        draft_tokens,
++    )
++
++
+ def build_tree_kernel_efficient(
+     bonus_tokens: torch.Tensor,
+     parent_list: List[torch.Tensor],
+@@ -155,6 +308,28 @@
+     tree_mask_buf: Optional[torch.Tensor] = None,
+     fill_prefix_mask: bool = True,
+ ):
++    if (
++        topk == 1
++        and spec_steps >= 0
++        and num_verify_tokens == spec_steps + 1
++        and tree_mask_mode in (TreeMaskMode.QLEN_ONLY, TreeMaskMode.FULL_MASK)
++        and bonus_tokens.ndim == 1
++        and draft_tokens.ndim == 2
++        and bonus_tokens.shape[0] == seq_lens.numel()
++        and draft_tokens.shape[0] == seq_lens.numel()
++        and draft_tokens.shape[1] == spec_steps
++    ):
++        return _build_tree_topk1_static_chain(
++            bonus_tokens=bonus_tokens,
++            draft_tokens=draft_tokens,
++            seq_lens=seq_lens,
++            seq_lens_sum=seq_lens_sum,
++            num_verify_tokens=num_verify_tokens,
++            tree_mask_mode=tree_mask_mode,
++            tree_mask_buf=tree_mask_buf,
++            fill_prefix_mask=fill_prefix_mask,
++        )
++
+     draft_tokens = torch.cat((bonus_tokens.unsqueeze(1), draft_tokens), dim=1).flatten()
+ 
+     # seq_lens_sum == sum(seq_lens); seq_lens: sequence length without draft tokens
+--- a/python/sglang/srt/speculative/eagle_worker_common.py
++++ b/python/sglang/srt/speculative/eagle_worker_common.py
+@@ -351,7 +351,17 @@
+         tree_mask_buf, mask_mode, fill_mask = None, tree_mask_mode, True
+     else:
+         mask_mode, fill_mask = verify_mask.mode, verify_mask.is_read
+-        tree_mask_buf = verify_mask.buffer if verify_mask.fits(bs) else None
++        if (
++            topk == 1
++            and num_draft_tokens == num_steps + 1
++            and mask_mode == TreeMaskMode.QLEN_ONLY
++            and not fill_mask
++        ):
++            # Unread topk==1 QLEN_ONLY chain: let build_tree_kernel_efficient
++            # return its cached read-only causal mask without writing the buffer.
++            tree_mask_buf = None
++        else:
++            tree_mask_buf = verify_mask.buffer if verify_mask.fits(bs) else None
+ 
+     # build_tree_kernel uses seq_lens_sum only to size the (non-preallocated)
+     # FULL_MASK tree mask; over-size is safe. Skip per-iter .sum().item() D2H via UB.
+--- a/python/sglang/srt/layers/attention/flashattention_backend.py
++++ b/python/sglang/srt/layers/attention/flashattention_backend.py
+@@ -2677,25 +2677,70 @@
+                     # metadata.cu_seqlens_q already set in capture
+                     # metadata.cu_seqlens_k is not needed
+ 
+-                    # Tight page-table bound when the CPU mirror is free.
++                    # Static bound when seq_lens_cpu is None (sync-free overlap);
++                    # used only by encoder_lens or the fallback slice path below.
+                     metadata.max_seq_len_k = (
+                         seq_lens_cpu.max().item()
+                         if seq_lens_cpu is not None
+                         else self.max_context_len
+                     )
+-                    max_seq_pages = (
+-                        metadata.max_seq_len_k + self.page_size - 1
+-                    ) // self.page_size
+-                    strided_indices = self.decode_cuda_graph_metadata["strided_indices"]
+-                    strided_indices = strided_indices[:max_seq_pages]
+-                    page_table = (
+-                        self.req_to_token[
++                    has_swa = (
++                        self.use_sliding_window_kv_pool
++                        and metadata.swa_page_table is not None
++                    )
++                    full_to_swa = (
++                        self._in_graph_full_to_swa_index_mapping()
++                        if has_swa
++                        else None
++                    )
++                    if (not has_swa or full_to_swa is not None) and (
++                        4096 % self.page_size == 0
++                    ):
++                        # On-device page-table builder: 0 temp allocations and
++                        # touches only active cache_seqlens pages even when
++                        # seq_lens_cpu is None. Slice width to max_num_pages so
++                        # the Triton grid spans only page columns while
++                        # preserving metadata.page_table.stride(0).
++                        pt_width = min(
++                            metadata.page_table.shape[1], self.max_num_pages
++                        )
++                        swa_pt_view = (
++                            metadata.swa_page_table[:, :pt_width]
++                            if has_swa
++                            else None
++                        )
++                        build_trtllm_mha_page_table(
++                            req_to_token=self.req_to_token,
++                            req_pool_indices=req_pool_indices,
++                            cache_seqlens=metadata.cache_seqlens_int32,
++                            page_table=metadata.page_table[:, :pt_width],
++                            page_size=self.page_size,
++                            swa_page_table=swa_pt_view,
++                            full_to_swa=full_to_swa,
++                        )
++                    else:
++                        max_seq_pages = (
++                            metadata.max_seq_len_k + self.page_size - 1
++                        ) // self.page_size
++                        strided_indices = self.decode_cuda_graph_metadata[
++                            "strided_indices"
++                        ][:max_seq_pages]
++                        page_indices = self.req_to_token[
+                             req_pool_indices[:, None],  # shape [bs, 1]
+                             strided_indices[None, :],  # shape [1, max_seq_pages]
+                         ]
+-                        // self.page_size
+-                    )
+-                    metadata.page_table[:, :max_seq_pages].copy_(page_table)
++                        if has_swa:
++                            swa_page_indices = (
++                                self.token_to_kv_pool.translate_loc_from_full_to_swa(
++                                    page_indices
++                                )
++                            )
++                            metadata.swa_page_table[:, :max_seq_pages].copy_(
++                                swa_page_indices // self.page_size
++                            )
++                        metadata.page_table[:, :max_seq_pages].copy_(
++                            page_indices // self.page_size
++                        )
+                     # 2. The second half of metadata for draft tokens (per_batch_num_tokens = topk)
+                     metadata_expand = self.draft_decode_metadata_topk_expand[bs]
+                     decode_length = self.speculative_step_id + 1

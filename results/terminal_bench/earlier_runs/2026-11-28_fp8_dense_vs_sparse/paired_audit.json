@@ -1,0 +1,4009 @@
+{
+ "schema_version": 1,
+ "generated_at": "2026-11-29T03:42:57Z",
+ "runs": [
+  {
+   "arm": "FP8_Sparse_L4_k2048",
+   "run_dir": "sglang_fp8_lossless_sparse_l4_k2048_c40_x2",
+   "jobs_dir_used": "tb21_k2_sglang_fp8_lossless_sparse_l4_k2048_c40_x2",
+   "trials_source": "per_trial_result_json",
+   "phase": "completed",
+   "is_completed": true,
+   "slot": 0,
+   "gpus": "0,1,2,3",
+   "concurrency": 40,
+   "repeats": 2,
+   "elapsed_min": 76.1,
+   "updated_at": "2026-11-29T03:38:24Z",
+   "validity": {
+    "verdict": "CLEAN",
+    "hard_fail_reasons": [],
+    "contaminated_reasons": [],
+    "reasons": [],
+    "checks": {
+     "infra_exceptions": {
+      "status": "PASS",
+      "value": 0,
+      "threshold": "== 0"
+     },
+     "router_ovf400_calls": {
+      "status": "PASS",
+      "value": 3,
+      "threshold": "<= 10"
+     },
+     "host_load_1m": {
+      "status": "PASS",
+      "value": {
+       "p95": 67.02,
+       "max": 98.43
+      },
+      "threshold": "p95 < 90.0 and max < 120.0"
+     },
+     "steady_cache_hit_pct": {
+      "status": "PASS",
+      "value": 97.97,
+      "threshold": "median(elapsed>=10m) >= 90.0%"
+     },
+     "agent_timeouts": {
+      "status": "PASS",
+      "value": {
+       "timeout_rate_pct": 5.06,
+       "timeout_wave_detected": false,
+       "timeout_wave_is_starvation": false
+      },
+      "threshold": "rate <= 10.0% and no >=5/15m starvation cap wave"
+     }
+    }
+   },
+   "accuracy": {
+    "completed_trials": 178,
+    "total_trials": 178,
+    "passed_trials": 140,
+    "avg_pass_pct": 78.65,
+    "avg_pass_bootstrap": {
+     "mean_pct": 78.65,
+     "ci95_lo_pct": 70.79,
+     "ci95_hi_pct": 85.96,
+     "se_pp": 3.92,
+     "n_tasks": 89,
+     "n_boot": 5000,
+     "seed": 42
+    },
+    "non_timeout_trials": 169,
+    "non_timeout_passed": 140,
+    "non_timeout_pass_pct": 82.84,
+    "non_timeout_exact": true,
+    "agent_timeouts": 9,
+    "timeout_rate_pct": 5.06,
+    "timeout_passed_verifier": 0,
+    "infra_exceptions": 0,
+    "router_ovf400_calls": 3,
+    "router_5xx_calls": 0
+   },
+   "forensics": {
+    "timeout_wave": {
+     "detected": false,
+     "starvation_wave_detected": false,
+     "classification": "NONE",
+     "source": "per_trial",
+     "cap_sec": 4500.0,
+     "window_min_limit": 15.0,
+     "min_count_threshold": 5,
+     "cap_hitting_timeouts_total": 4,
+     "max_burst_count": 4,
+     "burst_overloaded_count": 0,
+     "burst_model_loop_count": 0,
+     "burst_unknown_load_count": 0,
+     "burst_span_min": 0.02,
+     "burst_start_utc": "03:37:08Z",
+     "burst_end_utc": "03:37:09Z",
+     "burst_tasks": []
+    },
+    "timeout_trial_count": 9,
+    "timeout_passed_verifier_count": 0,
+    "cause_breakdown": {
+     "ELEVATED_HOST_LOAD": 9
+    },
+    "timeout_trials": [
+     {
+      "task_name": "gpt2-codegolf",
+      "trial_name": "gpt2-codegolf__kreNYpU",
+      "started_at": "2026-11-29T02:22:06.655933Z",
+      "finished_at": "2026-11-29T03:02:21.379549Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:02:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 2414.72,
+      "duration_min": 40.2,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.01,
+      "passed_verifier": false,
+      "n_episodes": 71,
+      "n_output_tokens": 223709,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "gpt2-codegolf",
+      "trial_name": "gpt2-codegolf__mLA5uQo",
+      "started_at": "2026-11-29T02:22:06.644903Z",
+      "finished_at": "2026-11-29T03:02:21.380319Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:02:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 2414.74,
+      "duration_min": 40.2,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.01,
+      "passed_verifier": false,
+      "n_episodes": 56,
+      "n_output_tokens": 307227,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-doom-for-mips",
+      "trial_name": "make-doom-for-mips__B5CRkzX",
+      "started_at": "2026-11-29T02:22:06.611908Z",
+      "finished_at": "2026-11-29T03:02:57.220715Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:02:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 2450.61,
+      "duration_min": 40.8,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.02,
+      "passed_verifier": false,
+      "n_episodes": 105,
+      "n_output_tokens": 243270,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-doom-for-mips",
+      "trial_name": "make-doom-for-mips__UUVNqmd",
+      "started_at": "2026-11-29T02:22:06.632166Z",
+      "finished_at": "2026-11-29T03:03:02.347492Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:02:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 2455.72,
+      "duration_min": 40.9,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.02,
+      "passed_verifier": false,
+      "n_episodes": 514,
+      "n_output_tokens": 203907,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-mips-interpreter",
+      "trial_name": "make-mips-interpreter__jTGRMYc",
+      "started_at": "2026-11-29T02:22:06.556880Z",
+      "finished_at": "2026-11-29T03:37:56.702740Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:37:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 4550.15,
+      "duration_min": 75.8,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.02,
+      "passed_verifier": false,
+      "n_episodes": 207,
+      "n_output_tokens": 870897,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-mips-interpreter",
+      "trial_name": "make-mips-interpreter__wZA5Xu8",
+      "started_at": "2026-11-29T02:22:06.543069Z",
+      "finished_at": "2026-11-29T03:37:57.124436Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:37:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 4550.58,
+      "duration_min": 75.8,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.02,
+      "passed_verifier": false,
+      "n_episodes": 267,
+      "n_output_tokens": 811413,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "regex-chess",
+      "trial_name": "regex-chess__28viiDh",
+      "started_at": "2026-11-29T02:22:06.493570Z",
+      "finished_at": "2026-11-29T03:38:01.686317Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:37:08Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 4555.19,
+      "duration_min": 75.9,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.01,
+      "passed_verifier": false,
+      "n_episodes": 155,
+      "n_output_tokens": 539996,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "winning-avg-corewars",
+      "trial_name": "winning-avg-corewars__J2pnr5m",
+      "started_at": "2026-11-29T02:22:06.585783Z",
+      "finished_at": "2026-11-29T03:37:21.202731Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:37:09Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 4514.62,
+      "duration_min": 75.2,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.01,
+      "passed_verifier": false,
+      "n_episodes": 149,
+      "n_output_tokens": 386561,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "write-compressor",
+      "trial_name": "write-compressor__ovroxPj",
+      "started_at": "2026-11-29T02:22:06.740703Z",
+      "finished_at": "2026-11-29T03:02:26.440051Z",
+      "started_utc": "02:22:06Z",
+      "finished_utc": "03:02:10Z",
+      "run_start_offset_min": 136.88,
+      "duration_s": 2419.7,
+      "duration_min": 40.3,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.01,
+      "passed_verifier": false,
+      "n_episodes": 43,
+      "n_output_tokens": 304938,
+      "start30m_load_mean": 41.9,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 20.4,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     }
+    ],
+    "infra_failures": [],
+    "telemetry_timeout_jumps": [
+     {
+      "elapsed_min": 40.7,
+      "ts": 1795921363.39,
+      "updated_at": "2026-11-29T03:02:43Z",
+      "delta": 3,
+      "total_timeouts": 3,
+      "host_load_at_timeout": 15.46,
+      "launch_window_elapsed_min": [
+       0.0,
+       10.0
+      ],
+      "launch_window_load_mean": 36.1,
+      "launch_window_load_max": 90.6
+     },
+     {
+      "elapsed_min": 41.2,
+      "ts": 1795921393.54,
+      "updated_at": "2026-11-29T03:03:13Z",
+      "delta": 2,
+      "total_timeouts": 5,
+      "host_load_at_timeout": 16.33,
+      "launch_window_elapsed_min": [
+       0.0,
+       10.0
+      ],
+      "launch_window_load_mean": 36.1,
+      "launch_window_load_max": 90.6
+     },
+     {
+      "elapsed_min": 75.37,
+      "ts": 1795923443.96,
+      "updated_at": "2026-11-29T03:37:24Z",
+      "delta": 1,
+      "total_timeouts": 6,
+      "host_load_at_timeout": 14.26,
+      "launch_window_elapsed_min": [
+       0.0,
+       25.4
+      ],
+      "launch_window_load_mean": 40.5,
+      "launch_window_load_max": 90.6
+     }
+    ]
+   },
+   "throughput": {
+    "overall_host_load_1m": {
+     "n_samples": 291,
+     "mean": 34.45,
+     "p50": 33.28,
+     "p95": 67.02,
+     "max": 98.43
+    },
+    "cache_hit_steady_10m_median_pct": 97.97,
+    "cache_hit_steady_10m_samples": 253,
+    "post_reap_detected": true,
+    "post_reap_start_min": 9.54,
+    "steady_state_15m": {
+     "n_samples": 233,
+     "elapsed_min_range": [
+      15.06,
+      75.88
+     ],
+     "win3m_gen_tps_median": 2954.3,
+     "win3m_gen_tps_p90": 3836.9,
+     "busy_gen_tps_median": 3529.7,
+     "busy_gen_tps_latest": 1990.8,
+     "sgl_run_mean": 11.01,
+     "sgl_run_max": 25.0,
+     "sgl_queue_mean": 0.02,
+     "sgl_queue_max": 3.0,
+     "token_usage_mean": 0.212,
+     "token_usage_max": 0.5,
+     "router_gpu_gap_mean": 0.98,
+     "router_gpu_gap_p90": 2.8,
+     "router_gpu_gap_max": 10.0,
+     "cache_hit_pct_median": 98.0,
+     "cache_hit_pct_p10": 96.35,
+     "itl_ms": 3.45,
+     "ttft_s": 1.114,
+     "e2e_s": 10.375,
+     "decode_s": 9.261,
+     "queue_s": 0.059,
+     "ttft_share_pct": 10.7,
+     "decode_share_pct": 89.3,
+     "spec_accept_length_median": 2.912,
+     "spec_accept_length_latest": 3.704,
+     "host_load_1m_mean": 33.6,
+     "host_load_1m_p95": 63.88,
+     "host_load_1m_max": 98.43,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 11.91,
+      "container_cpu_verifier_slots": 28.09,
+      "container_cpu_verifier_pct": 70.2,
+      "router_gpu_gap_slots": 0.98,
+      "router_gpu_gap_pct": 2.5,
+      "active_gpu_slots": 11.03,
+      "active_gpu_pct": 27.6,
+      "sgl_run_mean": 11.01,
+      "sgl_queue_mean": 0.02
+     },
+     "tok_count_ms_p50_median": 6.31,
+     "tok_count_ms_p95_median": 445.38
+    },
+    "post_reap_steady_state": {
+     "n_samples": 233,
+     "elapsed_min_range": [
+      15.06,
+      75.88
+     ],
+     "win3m_gen_tps_median": 2954.3,
+     "win3m_gen_tps_p90": 3836.9,
+     "busy_gen_tps_median": 3529.7,
+     "busy_gen_tps_latest": 1990.8,
+     "sgl_run_mean": 11.01,
+     "sgl_run_max": 25.0,
+     "sgl_queue_mean": 0.02,
+     "sgl_queue_max": 3.0,
+     "token_usage_mean": 0.212,
+     "token_usage_max": 0.5,
+     "router_gpu_gap_mean": 0.98,
+     "router_gpu_gap_p90": 2.8,
+     "router_gpu_gap_max": 10.0,
+     "cache_hit_pct_median": 98.0,
+     "cache_hit_pct_p10": 96.35,
+     "itl_ms": 3.45,
+     "ttft_s": 1.114,
+     "e2e_s": 10.375,
+     "decode_s": 9.261,
+     "queue_s": 0.059,
+     "ttft_share_pct": 10.7,
+     "decode_share_pct": 89.3,
+     "spec_accept_length_median": 2.912,
+     "spec_accept_length_latest": 3.704,
+     "host_load_1m_mean": 33.6,
+     "host_load_1m_p95": 63.88,
+     "host_load_1m_max": 98.43,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 11.91,
+      "container_cpu_verifier_slots": 28.09,
+      "container_cpu_verifier_pct": 70.2,
+      "router_gpu_gap_slots": 0.98,
+      "router_gpu_gap_pct": 2.5,
+      "active_gpu_slots": 11.03,
+      "active_gpu_pct": 27.6,
+      "sgl_run_mean": 11.01,
+      "sgl_queue_mean": 0.02
+     },
+     "tok_count_ms_p50_median": 6.31,
+     "tok_count_ms_p95_median": 445.38
+    },
+    "all_telemetry_window": {
+     "n_samples": 291,
+     "elapsed_min_range": [
+      0.5,
+      75.88
+     ],
+     "win3m_gen_tps_median": 3183.6,
+     "win3m_gen_tps_p90": 4035.8,
+     "busy_gen_tps_median": 3513.5,
+     "busy_gen_tps_latest": 1990.8,
+     "sgl_run_mean": 12.72,
+     "sgl_run_max": 30.0,
+     "sgl_queue_mean": 0.01,
+     "sgl_queue_max": 3.0,
+     "token_usage_mean": 0.22,
+     "token_usage_max": 0.5,
+     "router_gpu_gap_mean": 1.0,
+     "router_gpu_gap_p90": 3.0,
+     "router_gpu_gap_max": 12.0,
+     "cache_hit_pct_median": 97.84,
+     "cache_hit_pct_p10": 94.04,
+     "itl_ms": 4.1,
+     "ttft_s": 1.262,
+     "e2e_s": 11.446,
+     "decode_s": 10.184,
+     "queue_s": 0.037,
+     "ttft_share_pct": 11.0,
+     "decode_share_pct": 89.0,
+     "spec_accept_length_median": 2.892,
+     "spec_accept_length_latest": 3.704,
+     "host_load_1m_mean": 34.45,
+     "host_load_1m_p95": 67.02,
+     "host_load_1m_max": 98.43,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 13.61,
+      "container_cpu_verifier_slots": 26.39,
+      "container_cpu_verifier_pct": 66.0,
+      "router_gpu_gap_slots": 1.0,
+      "router_gpu_gap_pct": 2.5,
+      "active_gpu_slots": 12.74,
+      "active_gpu_pct": 31.8,
+      "sgl_run_mean": 12.72,
+      "sgl_queue_mean": 0.01
+     },
+     "tok_count_ms_p50_median": 6.61,
+     "tok_count_ms_p95_median": 430.6
+    },
+    "router_tokenization": {
+     "available": true,
+     "tok_count_calls": 2205,
+     "tok_count_fastpath_hits": 1519,
+     "tok_count_exact_fallbacks": 686,
+     "fastpath_hit_rate_pct": 68.89,
+     "tok_count_ms_p50": 10.19,
+     "tok_count_ms_p95": 491.07
+    },
+    "cumulative": {
+     "busy_gen_tps": 1990.8,
+     "span_gen_tps": 1975.2,
+     "prefix_cache_hit_pct": 97.64,
+     "itl_ms": 4.13,
+     "ttft_s": 1.418,
+     "e2e_s": 11.491,
+     "decode_s": 10.073,
+     "queue_s": 0.037,
+     "ttft_share_pct": 12.3,
+     "decode_share_pct": 87.7,
+     "spec_accept_length": 3.704
+    },
+    "router_ctx_buckets": {
+     "le_16k": 723,
+     "16k_32k": 399,
+     "32k_64k": 475,
+     "64k_128k": 644,
+     "gt_128k": 1211
+    },
+    "router_ctx_buckets_pct": {
+     "le_16k": 20.9,
+     "16k_32k": 11.6,
+     "32k_64k": 13.8,
+     "64k_128k": 18.7,
+     "gt_128k": 35.1
+    },
+    "router_ctx_total_calls": 3452,
+    "step_timing": {
+     "files": [
+      "step_timing_slot0.jsonl"
+     ],
+     "total_records": 891180,
+     "active_gpu_wall_s": 4496.01,
+     "idle_wall_s": 11.61,
+     "idle_gaps": 2,
+     "prefill_extend": {
+      "steps": 3296,
+      "wall_s": 712.4,
+      "wall_share_pct": 15.85,
+      "mean_step_ms": 216.14
+     },
+     "decode_mtp": {
+      "steps": 442294,
+      "wall_s": 3783.61,
+      "wall_share_pct": 84.15,
+      "mean_step_ms": 8.55
+     },
+     "decode_by_bs": {
+      "1-8": {
+       "steps": 331486,
+       "wall_s": 2644.34,
+       "share_of_stage_pct": 69.89,
+       "share_of_total_gpu_pct": 58.82,
+       "mean_step_ms": 7.98
+      },
+      "9-16": {
+       "steps": 47386,
+       "wall_s": 456.05,
+       "share_of_stage_pct": 12.05,
+       "share_of_total_gpu_pct": 10.14,
+       "mean_step_ms": 9.62
+      },
+      "17-28": {
+       "steps": 62761,
+       "wall_s": 675.66,
+       "share_of_stage_pct": 17.86,
+       "share_of_total_gpu_pct": 15.03,
+       "mean_step_ms": 10.77
+      },
+      "29-36": {
+       "steps": 589,
+       "wall_s": 6.69,
+       "share_of_stage_pct": 0.18,
+       "share_of_total_gpu_pct": 0.15,
+       "mean_step_ms": 11.35
+      },
+      "37+": {
+       "steps": 72,
+       "wall_s": 0.88,
+       "share_of_stage_pct": 0.02,
+       "share_of_total_gpu_pct": 0.02,
+       "mean_step_ms": 12.15
+      }
+     },
+     "extend_by_bs": {
+      "1-8": {
+       "steps": 3294,
+       "wall_s": 711.77,
+       "share_of_stage_pct": 99.91,
+       "share_of_total_gpu_pct": 15.83,
+       "mean_step_ms": 216.08
+      },
+      "9-16": {
+       "steps": 2,
+       "wall_s": 0.63,
+       "share_of_stage_pct": 0.09,
+       "share_of_total_gpu_pct": 0.01,
+       "mean_step_ms": 315.96
+      },
+      "17-28": {
+       "steps": 0,
+       "wall_s": 0.0,
+       "share_of_stage_pct": 0.0,
+       "share_of_total_gpu_pct": 0.0,
+       "mean_step_ms": null
+      },
+      "29-36": {
+       "steps": 0,
+       "wall_s": 0.0,
+       "share_of_stage_pct": 0.0,
+       "share_of_total_gpu_pct": 0.0,
+       "mean_step_ms": null
+      },
+      "37+": {
+       "steps": 0,
+       "wall_s": 0.0,
+       "share_of_stage_pct": 0.0,
+       "share_of_total_gpu_pct": 0.0,
+       "mean_step_ms": null
+      }
+     },
+     "mode_raw_counts": {
+      "DRAFT_EXTEND_V2:d1": 442294,
+      "EXTEND:d0": 3296,
+      "EXTEND:d1": 3296,
+      "TARGET_VERIFY:d0": 442294
+     }
+    }
+   },
+   "per_task": {
+    "adaptive-rejection-sampler": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "bn-fit-modify": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "break-filter-js-from-html": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-cython-ext": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-pmars": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-pov-ray": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "caffe-cifar-10": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "cancel-async-tasks": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "chess-best-move": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "circuit-fibsqrt": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "cobol-modernization": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "code-from-image": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "compile-compcert": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "configure-git-webserver": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "constraints-scheduling": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "count-dataset-tokens": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "crack-7z-hash": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "custom-memory-heap-crash": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "db-wal-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "distribution-search": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "dna-assembly": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "dna-insert": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "extract-elf": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "extract-moves-from-video": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "feal-differential-cryptanalysis": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "feal-linear-cryptanalysis": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "filter-js-from-html": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "financial-document-processor": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-code-vulnerability": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-git": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-ocaml-gc": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "gcode-to-text": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "git-leak-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "git-multibranch": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "gpt2-codegolf": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 2,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "headless-terminal": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "hf-model-inference": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "install-windows-3.11": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "kv-store-grpc": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "large-scale-text-editing": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "largest-eigenval": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "llm-inference-batching-scheduler": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "log-summary-date-ranges": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mailman": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "make-doom-for-mips": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 2,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "make-mips-interpreter": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 2,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "mcmc-sampling-stan": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "merge-diff-arc-agi-task": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "model-extraction-relu-logits": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "modernize-scientific-stack": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mteb-leaderboard": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mteb-retrieve": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "multi-source-data-merger": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "nginx-request-logging": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "openssl-selfsigned-cert": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "overfull-hbox": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "password-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "path-tracing": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "path-tracing-reverse": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "polyglot-c-py": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "polyglot-rust-c": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "portfolio-optimization": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "protein-assembly": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "prove-plus-comm": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pypi-server": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pytorch-model-cli": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pytorch-model-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "qemu-alpine-ssh": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "qemu-startup": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "query-optimize": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "raman-fitting": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "regex-chess": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "regex-log": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "reshard-c4-data": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "rstan-to-pystan": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sam-cell-seg": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sanitize-git-repo": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "schemelike-metacircular-eval": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sparql-university": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sqlite-db-truncate": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sqlite-with-gcov": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "torch-pipeline-parallelism": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "torch-tensor-parallelism": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "train-fasttext": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "tune-mjcf": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "video-processing": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "vulnerable-secret": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "winning-avg-corewars": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "write-compressor": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    }
+   }
+  },
+  {
+   "arm": "FP8_Dense",
+   "run_dir": "sglang_fp8_lossless_dense_c40_x2",
+   "jobs_dir_used": "tb21_k2_sglang_fp8_lossless_dense_c40_x2",
+   "trials_source": "per_trial_result_json",
+   "phase": "completed",
+   "is_completed": true,
+   "slot": 1,
+   "gpus": "4,5,6,7",
+   "concurrency": 40,
+   "repeats": 2,
+   "elapsed_min": 78.53,
+   "updated_at": "2026-11-29T03:42:22Z",
+   "validity": {
+    "verdict": "CONTAMINATED",
+    "hard_fail_reasons": [],
+    "contaminated_reasons": [
+     "agent_timeouts(timeout_wave_detected)"
+    ],
+    "reasons": [
+     "agent_timeouts(timeout_wave_detected)"
+    ],
+    "checks": {
+     "infra_exceptions": {
+      "status": "PASS",
+      "value": 0,
+      "threshold": "== 0"
+     },
+     "router_ovf400_calls": {
+      "status": "PASS",
+      "value": 0,
+      "threshold": "<= 10"
+     },
+     "host_load_1m": {
+      "status": "PASS",
+      "value": {
+       "p95": 67.8,
+       "max": 114.18
+      },
+      "threshold": "p95 < 90.0 and max < 120.0"
+     },
+     "steady_cache_hit_pct": {
+      "status": "PASS",
+      "value": 97.83,
+      "threshold": "median(elapsed>=10m) >= 90.0%"
+     },
+     "agent_timeouts": {
+      "status": "CONTAMINATED",
+      "value": {
+       "timeout_rate_pct": 6.18,
+       "timeout_wave_detected": true,
+       "timeout_wave_is_starvation": true
+      },
+      "threshold": "rate <= 10.0% and no >=5/15m starvation cap wave"
+     }
+    }
+   },
+   "accuracy": {
+    "completed_trials": 178,
+    "total_trials": 178,
+    "passed_trials": 136,
+    "avg_pass_pct": 76.4,
+    "avg_pass_bootstrap": {
+     "mean_pct": 76.4,
+     "ci95_lo_pct": 68.54,
+     "ci95_hi_pct": 83.71,
+     "se_pp": 3.86,
+     "n_tasks": 89,
+     "n_boot": 5000,
+     "seed": 42
+    },
+    "non_timeout_trials": 167,
+    "non_timeout_passed": 135,
+    "non_timeout_pass_pct": 80.84,
+    "non_timeout_exact": true,
+    "agent_timeouts": 11,
+    "timeout_rate_pct": 6.18,
+    "timeout_passed_verifier": 1,
+    "infra_exceptions": 0,
+    "router_ovf400_calls": 0,
+    "router_5xx_calls": 0
+   },
+   "forensics": {
+    "timeout_wave": {
+     "detected": true,
+     "starvation_wave_detected": true,
+     "classification": "HOST_STARVATION_WAVE",
+     "source": "per_trial",
+     "cap_sec": 4500.0,
+     "window_min_limit": 15.0,
+     "min_count_threshold": 5,
+     "cap_hitting_timeouts_total": 5,
+     "max_burst_count": 5,
+     "burst_overloaded_count": 5,
+     "burst_model_loop_count": 0,
+     "burst_unknown_load_count": 0,
+     "burst_span_min": 0.02,
+     "burst_start_utc": "03:38:35Z",
+     "burst_end_utc": "03:38:36Z",
+     "burst_tasks": [
+      "circuit-fibsqrt",
+      "regex-chess",
+      "make-mips-interpreter",
+      "make-mips-interpreter",
+      "winning-avg-corewars"
+     ]
+    },
+    "timeout_trial_count": 11,
+    "timeout_passed_verifier_count": 1,
+    "cause_breakdown": {
+     "ELEVATED_HOST_LOAD": 11
+    },
+    "timeout_trials": [
+     {
+      "task_name": "regex-chess",
+      "trial_name": "regex-chess__EdENGT3",
+      "started_at": "2026-11-29T02:23:33.048565Z",
+      "finished_at": "2026-11-29T03:41:56.655874Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:38:35Z",
+      "run_start_offset_min": 138.12,
+      "duration_s": 4703.61,
+      "duration_min": 78.4,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.01,
+      "passed_verifier": true,
+      "n_episodes": 87,
+      "n_output_tokens": 343531,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "adaptive-rejection-sampler",
+      "trial_name": "adaptive-rejection-sampler__H7btqqo",
+      "started_at": "2026-11-29T02:23:33.423336Z",
+      "finished_at": "2026-11-29T03:03:50.114713Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2416.69,
+      "duration_min": 40.3,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.04,
+      "passed_verifier": false,
+      "n_episodes": 49,
+      "n_output_tokens": 115102,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "circuit-fibsqrt",
+      "trial_name": "circuit-fibsqrt__mqyLWnK",
+      "started_at": "2026-11-29T02:23:33.075029Z",
+      "finished_at": "2026-11-29T03:39:48.604663Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:38:35Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 4575.53,
+      "duration_min": 76.3,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.01,
+      "passed_verifier": false,
+      "n_episodes": 108,
+      "n_output_tokens": 322927,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "gcode-to-text",
+      "trial_name": "gcode-to-text__yK9LCv6",
+      "started_at": "2026-11-29T02:23:33.375685Z",
+      "finished_at": "2026-11-29T03:03:47.978082Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2414.6,
+      "duration_min": 40.2,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.06,
+      "passed_verifier": false,
+      "n_episodes": 68,
+      "n_output_tokens": 128899,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "gpt2-codegolf",
+      "trial_name": "gpt2-codegolf__JVriX3F",
+      "started_at": "2026-11-29T02:23:33.352937Z",
+      "finished_at": "2026-11-29T03:03:50.112741Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2416.76,
+      "duration_min": 40.3,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.19,
+      "passed_verifier": false,
+      "n_episodes": 39,
+      "n_output_tokens": 231410,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "gpt2-codegolf",
+      "trial_name": "gpt2-codegolf__WgZ7Ve3",
+      "started_at": "2026-11-29T02:23:33.364173Z",
+      "finished_at": "2026-11-29T03:03:50.114284Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2416.75,
+      "duration_min": 40.3,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.05,
+      "passed_verifier": false,
+      "n_episodes": 44,
+      "n_output_tokens": 293350,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-doom-for-mips",
+      "trial_name": "make-doom-for-mips__vdswP7M",
+      "started_at": "2026-11-29T02:23:33.221078Z",
+      "finished_at": "2026-11-29T03:04:26.607468Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2453.39,
+      "duration_min": 40.9,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.05,
+      "passed_verifier": false,
+      "n_episodes": 119,
+      "n_output_tokens": 198987,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-mips-interpreter",
+      "trial_name": "make-mips-interpreter__7Ckozwp",
+      "started_at": "2026-11-29T02:23:33.118580Z",
+      "finished_at": "2026-11-29T03:39:23.624748Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:38:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 4550.51,
+      "duration_min": 75.8,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.02,
+      "passed_verifier": false,
+      "n_episodes": 206,
+      "n_output_tokens": 692186,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "make-mips-interpreter",
+      "trial_name": "make-mips-interpreter__RDNuFgW",
+      "started_at": "2026-11-29T02:23:33.132865Z",
+      "finished_at": "2026-11-29T03:39:23.207812Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:38:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 4550.07,
+      "duration_min": 75.8,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.03,
+      "passed_verifier": false,
+      "n_episodes": 107,
+      "n_output_tokens": 556443,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "winning-avg-corewars",
+      "trial_name": "winning-avg-corewars__gsU3qb6",
+      "started_at": "2026-11-29T02:23:33.159847Z",
+      "finished_at": "2026-11-29T03:38:52.473794Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:38:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 4519.31,
+      "duration_min": 75.3,
+      "timeout_limit_s": 4500.0,
+      "timeout_limit_min": 75.0,
+      "agent_exec_s": 4500.01,
+      "passed_verifier": false,
+      "n_episodes": 95,
+      "n_output_tokens": 335427,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     },
+     {
+      "task_name": "write-compressor",
+      "trial_name": "write-compressor__RgW94tE",
+      "started_at": "2026-11-29T02:23:33.509395Z",
+      "finished_at": "2026-11-29T03:03:56.008545Z",
+      "started_utc": "02:23:33Z",
+      "finished_utc": "03:03:36Z",
+      "run_start_offset_min": 138.13,
+      "duration_s": 2422.5,
+      "duration_min": 40.4,
+      "timeout_limit_s": 2400.0,
+      "timeout_limit_min": 40.0,
+      "agent_exec_s": 2400.01,
+      "passed_verifier": false,
+      "n_episodes": 48,
+      "n_output_tokens": 159884,
+      "start30m_load_mean": 42.4,
+      "start30m_load_max": 90.6,
+      "start_load_nearest": 27.9,
+      "likely_cause": "ELEVATED_HOST_LOAD"
+     }
+    ],
+    "infra_failures": [],
+    "telemetry_timeout_jumps": [
+     {
+      "elapsed_min": 40.7,
+      "ts": 1795921450.54,
+      "updated_at": "2026-11-29T03:04:10Z",
+      "delta": 5,
+      "total_timeouts": 5,
+      "host_load_at_timeout": 15.45,
+      "launch_window_elapsed_min": [
+       0.0,
+       10.0
+      ],
+      "launch_window_load_mean": 38.1,
+      "launch_window_load_max": 90.6
+     },
+     {
+      "elapsed_min": 41.21,
+      "ts": 1795921480.69,
+      "updated_at": "2026-11-29T03:04:40Z",
+      "delta": 1,
+      "total_timeouts": 6,
+      "host_load_at_timeout": 14.85,
+      "launch_window_elapsed_min": [
+       0.0,
+       10.0
+      ],
+      "launch_window_load_mean": 38.1,
+      "launch_window_load_max": 90.6
+     },
+     {
+      "elapsed_min": 75.88,
+      "ts": 1795923561.25,
+      "updated_at": "2026-11-29T03:39:21Z",
+      "delta": 1,
+      "total_timeouts": 7,
+      "host_load_at_timeout": 11.79,
+      "launch_window_elapsed_min": [
+       0.0,
+       25.9
+      ],
+      "launch_window_load_mean": 41.8,
+      "launch_window_load_max": 90.6
+     },
+     {
+      "elapsed_min": 76.38,
+      "ts": 1795923591.39,
+      "updated_at": "2026-11-29T03:39:51Z",
+      "delta": 3,
+      "total_timeouts": 10,
+      "host_load_at_timeout": 9.49,
+      "launch_window_elapsed_min": [
+       0.0,
+       26.4
+      ],
+      "launch_window_load_mean": 42.0,
+      "launch_window_load_max": 90.6
+     }
+    ]
+   },
+   "throughput": {
+    "overall_host_load_1m": {
+     "n_samples": 294,
+     "mean": 34.33,
+     "p50": 32.45,
+     "p95": 67.8,
+     "max": 114.18
+    },
+    "cache_hit_steady_10m_median_pct": 97.83,
+    "cache_hit_steady_10m_samples": 256,
+    "post_reap_detected": true,
+    "post_reap_start_min": 8.04,
+    "steady_state_15m": {
+     "n_samples": 236,
+     "elapsed_min_range": [
+      15.07,
+      78.39
+     ],
+     "win3m_gen_tps_median": 2406.3,
+     "win3m_gen_tps_p90": 3172.7,
+     "busy_gen_tps_median": 2711.6,
+     "busy_gen_tps_latest": 2021.0,
+     "sgl_run_mean": 11.91,
+     "sgl_run_max": 26.0,
+     "sgl_queue_mean": 0.0,
+     "sgl_queue_max": 1.0,
+     "token_usage_mean": 0.219,
+     "token_usage_max": 0.56,
+     "router_gpu_gap_mean": 0.66,
+     "router_gpu_gap_p90": 2.0,
+     "router_gpu_gap_max": 5.0,
+     "cache_hit_pct_median": 97.82,
+     "cache_hit_pct_p10": 96.34,
+     "itl_ms": 4.64,
+     "ttft_s": 1.095,
+     "e2e_s": 17.908,
+     "decode_s": 16.813,
+     "queue_s": 0.035,
+     "ttft_share_pct": 6.1,
+     "decode_share_pct": 93.9,
+     "spec_accept_length_median": 2.917,
+     "spec_accept_length_latest": 3.95,
+     "host_load_1m_mean": 32.88,
+     "host_load_1m_p95": 64.95,
+     "host_load_1m_max": 114.18,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 12.46,
+      "container_cpu_verifier_slots": 27.54,
+      "container_cpu_verifier_pct": 68.8,
+      "router_gpu_gap_slots": 0.66,
+      "router_gpu_gap_pct": 1.6,
+      "active_gpu_slots": 11.92,
+      "active_gpu_pct": 29.8,
+      "sgl_run_mean": 11.91,
+      "sgl_queue_mean": 0.0
+     },
+     "tok_count_ms_p50_median": 6.61,
+     "tok_count_ms_p95_median": 392.66
+    },
+    "post_reap_steady_state": {
+     "n_samples": 236,
+     "elapsed_min_range": [
+      15.07,
+      78.39
+     ],
+     "win3m_gen_tps_median": 2406.3,
+     "win3m_gen_tps_p90": 3172.7,
+     "busy_gen_tps_median": 2711.6,
+     "busy_gen_tps_latest": 2021.0,
+     "sgl_run_mean": 11.91,
+     "sgl_run_max": 26.0,
+     "sgl_queue_mean": 0.0,
+     "sgl_queue_max": 1.0,
+     "token_usage_mean": 0.219,
+     "token_usage_max": 0.56,
+     "router_gpu_gap_mean": 0.66,
+     "router_gpu_gap_p90": 2.0,
+     "router_gpu_gap_max": 5.0,
+     "cache_hit_pct_median": 97.82,
+     "cache_hit_pct_p10": 96.34,
+     "itl_ms": 4.64,
+     "ttft_s": 1.095,
+     "e2e_s": 17.908,
+     "decode_s": 16.813,
+     "queue_s": 0.035,
+     "ttft_share_pct": 6.1,
+     "decode_share_pct": 93.9,
+     "spec_accept_length_median": 2.917,
+     "spec_accept_length_latest": 3.95,
+     "host_load_1m_mean": 32.88,
+     "host_load_1m_p95": 64.95,
+     "host_load_1m_max": 114.18,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 12.46,
+      "container_cpu_verifier_slots": 27.54,
+      "container_cpu_verifier_pct": 68.8,
+      "router_gpu_gap_slots": 0.66,
+      "router_gpu_gap_pct": 1.6,
+      "active_gpu_slots": 11.92,
+      "active_gpu_pct": 29.8,
+      "sgl_run_mean": 11.91,
+      "sgl_queue_mean": 0.0
+     },
+     "tok_count_ms_p50_median": 6.61,
+     "tok_count_ms_p95_median": 392.66
+    },
+    "all_telemetry_window": {
+     "n_samples": 294,
+     "elapsed_min_range": [
+      0.5,
+      78.39
+     ],
+     "win3m_gen_tps_median": 2568.8,
+     "win3m_gen_tps_p90": 3514.8,
+     "busy_gen_tps_median": 2785.2,
+     "busy_gen_tps_latest": 2021.0,
+     "sgl_run_mean": 13.7,
+     "sgl_run_max": 29.0,
+     "sgl_queue_mean": 0.0,
+     "sgl_queue_max": 1.0,
+     "token_usage_mean": 0.227,
+     "token_usage_max": 0.56,
+     "router_gpu_gap_mean": 0.68,
+     "router_gpu_gap_p90": 2.0,
+     "router_gpu_gap_max": 5.0,
+     "cache_hit_pct_median": 97.65,
+     "cache_hit_pct_p10": 95.31,
+     "itl_ms": 5.15,
+     "ttft_s": 1.193,
+     "e2e_s": 16.481,
+     "decode_s": 15.287,
+     "queue_s": 0.022,
+     "ttft_share_pct": 7.2,
+     "decode_share_pct": 92.8,
+     "spec_accept_length_median": 2.905,
+     "spec_accept_length_latest": 3.95,
+     "host_load_1m_mean": 34.33,
+     "host_load_1m_p95": 67.8,
+     "host_load_1m_max": 114.18,
+     "concurrency_decomposition": {
+      "configured_concurrency": 40,
+      "mean_inflight": 14.25,
+      "container_cpu_verifier_slots": 25.75,
+      "container_cpu_verifier_pct": 64.4,
+      "router_gpu_gap_slots": 0.68,
+      "router_gpu_gap_pct": 1.7,
+      "active_gpu_slots": 13.7,
+      "active_gpu_pct": 34.3,
+      "sgl_run_mean": 13.7,
+      "sgl_queue_mean": 0.0
+     },
+     "tok_count_ms_p50_median": 6.61,
+     "tok_count_ms_p95_median": 389.92
+    },
+    "router_tokenization": {
+     "available": true,
+     "tok_count_calls": 1550,
+     "tok_count_fastpath_hits": 1380,
+     "tok_count_exact_fallbacks": 170,
+     "fastpath_hit_rate_pct": 89.03,
+     "tok_count_ms_p50": 6.86,
+     "tok_count_ms_p95": 392.66
+    },
+    "cumulative": {
+     "busy_gen_tps": 2021.0,
+     "span_gen_tps": 1974.2,
+     "prefix_cache_hit_pct": 97.12,
+     "itl_ms": 5.15,
+     "ttft_s": 1.194,
+     "e2e_s": 15.981,
+     "decode_s": 14.787,
+     "queue_s": 0.021,
+     "ttft_share_pct": 7.5,
+     "decode_share_pct": 92.5,
+     "spec_accept_length": 3.95
+    },
+    "router_ctx_buckets": {
+     "le_16k": 808,
+     "16k_32k": 476,
+     "32k_64k": 592,
+     "64k_128k": 563,
+     "gt_128k": 530
+    },
+    "router_ctx_buckets_pct": {
+     "le_16k": 27.2,
+     "16k_32k": 16.0,
+     "32k_64k": 19.9,
+     "64k_128k": 19.0,
+     "gt_128k": 17.9
+    },
+    "router_ctx_total_calls": 2969,
+    "step_timing": null
+   },
+   "per_task": {
+    "adaptive-rejection-sampler": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "bn-fit-modify": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "break-filter-js-from-html": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-cython-ext": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-pmars": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "build-pov-ray": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "caffe-cifar-10": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "cancel-async-tasks": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "chess-best-move": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "circuit-fibsqrt": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "cobol-modernization": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "code-from-image": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "compile-compcert": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "configure-git-webserver": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "constraints-scheduling": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "count-dataset-tokens": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "crack-7z-hash": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "custom-memory-heap-crash": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "db-wal-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "distribution-search": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "dna-assembly": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "dna-insert": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "extract-elf": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "extract-moves-from-video": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "feal-differential-cryptanalysis": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "feal-linear-cryptanalysis": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "filter-js-from-html": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "financial-document-processor": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-code-vulnerability": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-git": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "fix-ocaml-gc": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "gcode-to-text": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "git-leak-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "git-multibranch": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "gpt2-codegolf": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 2,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "headless-terminal": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "hf-model-inference": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "install-windows-3.11": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "kv-store-grpc": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "large-scale-text-editing": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "largest-eigenval": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "llm-inference-batching-scheduler": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "log-summary-date-ranges": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mailman": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "make-doom-for-mips": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "make-mips-interpreter": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 2,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "mcmc-sampling-stan": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "merge-diff-arc-agi-task": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "model-extraction-relu-logits": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "modernize-scientific-stack": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mteb-leaderboard": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "mteb-retrieve": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "multi-source-data-merger": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "nginx-request-logging": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "openssl-selfsigned-cert": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "overfull-hbox": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "password-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "path-tracing": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "path-tracing-reverse": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "polyglot-c-py": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "polyglot-rust-c": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "portfolio-optimization": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "protein-assembly": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "prove-plus-comm": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pypi-server": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pytorch-model-cli": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "pytorch-model-recovery": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "qemu-alpine-ssh": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "qemu-startup": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "query-optimize": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "raman-fitting": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "regex-chess": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "regex-log": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "reshard-c4-data": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "rstan-to-pystan": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sam-cell-seg": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sanitize-git-repo": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "schemelike-metacircular-eval": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sparql-university": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sqlite-db-truncate": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "sqlite-with-gcov": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "torch-pipeline-parallelism": {
+     "n": 2,
+     "passed": 0,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.0,
+     "any_pass": false,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "torch-tensor-parallelism": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "train-fasttext": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "tune-mjcf": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "video-processing": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "vulnerable-secret": {
+     "n": 2,
+     "passed": 2,
+     "timeouts": 0,
+     "infra": 0,
+     "pass_rate": 1.0,
+     "any_pass": true,
+     "timeout_affected": false,
+     "clean": true,
+     "has_timeout_info": true
+    },
+    "winning-avg-corewars": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    },
+    "write-compressor": {
+     "n": 2,
+     "passed": 1,
+     "timeouts": 1,
+     "infra": 0,
+     "pass_rate": 0.5,
+     "any_pass": true,
+     "timeout_affected": true,
+     "clean": false,
+     "has_timeout_info": true
+    }
+   }
+  }
+ ],
+ "paired_comparison": {
+  "arm_A": "FP8_Sparse_L4_k2048",
+  "arm_B": "FP8_Dense",
+  "paired_available": true,
+  "has_timeout_info": true,
+  "n_tasks_A": 89,
+  "n_tasks_B": 89,
+  "n_shared_tasks": 89,
+  "n_equal_rep_shared_tasks": 89,
+  "timeout_affected_tasks": 9,
+  "timeout_affected_task_list": [
+   "adaptive-rejection-sampler",
+   "circuit-fibsqrt",
+   "gcode-to-text",
+   "gpt2-codegolf",
+   "make-doom-for-mips",
+   "make-mips-interpreter",
+   "regex-chess",
+   "winning-avg-corewars",
+   "write-compressor"
+  ],
+  "timeout_affected_details": [
+   {
+    "task": "adaptive-rejection-sampler",
+    "A": "2/2 (to=0)",
+    "B": "1/2 (to=1)"
+   },
+   {
+    "task": "circuit-fibsqrt",
+    "A": "2/2 (to=0)",
+    "B": "1/2 (to=1)"
+   },
+   {
+    "task": "gcode-to-text",
+    "A": "0/2 (to=0)",
+    "B": "0/2 (to=1)"
+   },
+   {
+    "task": "gpt2-codegolf",
+    "A": "0/2 (to=2)",
+    "B": "0/2 (to=2)"
+   },
+   {
+    "task": "make-doom-for-mips",
+    "A": "0/2 (to=2)",
+    "B": "1/2 (to=1)"
+   },
+   {
+    "task": "make-mips-interpreter",
+    "A": "0/2 (to=2)",
+    "B": "0/2 (to=2)"
+   },
+   {
+    "task": "regex-chess",
+    "A": "0/2 (to=1)",
+    "B": "1/2 (to=1)"
+   },
+   {
+    "task": "winning-avg-corewars",
+    "A": "1/2 (to=1)",
+    "B": "1/2 (to=1)"
+   },
+   {
+    "task": "write-compressor",
+    "A": "1/2 (to=1)",
+    "B": "1/2 (to=1)"
+   }
+  ],
+  "all_shared": {
+   "n_tasks": 89,
+   "n_trials_A": 178,
+   "n_trials_B": 178,
+   "both_pass": 71,
+   "A_only_pass": 4,
+   "B_only_pass": 6,
+   "both_fail": 8,
+   "pass_at_k_A_pct": 84.27,
+   "pass_at_k_B_pct": 86.52,
+   "pass_at_k_delta_B_minus_A_pp": 2.25,
+   "mcnemar_exact_p": 0.753906,
+   "avg_A_pct": 78.65,
+   "avg_B_pct": 76.4,
+   "avg_delta_B_minus_A_pp": -2.25,
+   "avg_micro_A_pct": 78.65,
+   "avg_micro_B_pct": 76.4,
+   "A_better_tasks": 10,
+   "B_better_tasks": 8,
+   "tied_tasks": 71,
+   "discordant_sign_p": 0.814529,
+   "bootstrap": {
+    "n_tasks": 89,
+    "repeats": 2,
+    "n_boot": 5000,
+    "seed": 42,
+    "A_mean_pct": 78.65,
+    "A_ci95_pct": [
+     70.79,
+     85.96
+    ],
+    "B_mean_pct": 76.4,
+    "B_ci95_pct": [
+     68.54,
+     83.71
+    ],
+    "delta_pp": -2.25,
+    "delta_ci95_pp": [
+     -7.87,
+     2.81
+    ],
+    "paired_se_pp": 2.76,
+    "mde_80_pp": 7.72,
+    "interpretation": "At N=89 tasks x K=2, this paired run can reliably detect >= 7.7 pp shifts (80% power, two-sided alpha=0.05); observed delta (-2.25 pp, 95% CI [-7.87, +2.81] pp) is within noise (inside [-7.7, +7.7] pp)."
+   },
+   "task_outcome_breakdown": {
+    "repeats": 2,
+    "both_all_pass": 57,
+    "both_all_fail": 8,
+    "stochastic_tied": 6,
+    "discordant_A_gt_B": 10,
+    "discordant_B_gt_A": 8,
+    "any_stochastic_tasks": 22
+   },
+   "A_only_pass_tasks": [
+    "cancel-async-tasks",
+    "chess-best-move",
+    "model-extraction-relu-logits",
+    "mteb-retrieve"
+   ],
+   "B_only_pass_tasks": [
+    "configure-git-webserver",
+    "install-windows-3.11",
+    "make-doom-for-mips",
+    "query-optimize",
+    "regex-chess",
+    "video-processing"
+   ],
+   "A_better_details": [
+    {
+     "task": "adaptive-rejection-sampler",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 1
+    },
+    {
+     "task": "cancel-async-tasks",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "chess-best-move",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "circuit-fibsqrt",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 1
+    },
+    {
+     "task": "extract-elf",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "largest-eigenval",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "model-extraction-relu-logits",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-leaderboard",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-retrieve",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "protein-assembly",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ],
+   "B_better_details": [
+    {
+     "task": "configure-git-webserver",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "install-windows-3.11",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "make-doom-for-mips",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 2,
+     "B_to": 1
+    },
+    {
+     "task": "query-optimize",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "regex-chess",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 1,
+     "B_to": 1
+    },
+    {
+     "task": "torch-tensor-parallelism",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "train-fasttext",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "video-processing",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ]
+  },
+  "equal_rep_shared": {
+   "n_tasks": 89,
+   "n_trials_A": 178,
+   "n_trials_B": 178,
+   "both_pass": 71,
+   "A_only_pass": 4,
+   "B_only_pass": 6,
+   "both_fail": 8,
+   "pass_at_k_A_pct": 84.27,
+   "pass_at_k_B_pct": 86.52,
+   "pass_at_k_delta_B_minus_A_pp": 2.25,
+   "mcnemar_exact_p": 0.753906,
+   "avg_A_pct": 78.65,
+   "avg_B_pct": 76.4,
+   "avg_delta_B_minus_A_pp": -2.25,
+   "avg_micro_A_pct": 78.65,
+   "avg_micro_B_pct": 76.4,
+   "A_better_tasks": 10,
+   "B_better_tasks": 8,
+   "tied_tasks": 71,
+   "discordant_sign_p": 0.814529,
+   "bootstrap": {
+    "n_tasks": 89,
+    "repeats": 2,
+    "n_boot": 5000,
+    "seed": 42,
+    "A_mean_pct": 78.65,
+    "A_ci95_pct": [
+     70.79,
+     85.96
+    ],
+    "B_mean_pct": 76.4,
+    "B_ci95_pct": [
+     68.54,
+     83.71
+    ],
+    "delta_pp": -2.25,
+    "delta_ci95_pp": [
+     -7.87,
+     2.81
+    ],
+    "paired_se_pp": 2.76,
+    "mde_80_pp": 7.72,
+    "interpretation": "At N=89 tasks x K=2, this paired run can reliably detect >= 7.7 pp shifts (80% power, two-sided alpha=0.05); observed delta (-2.25 pp, 95% CI [-7.87, +2.81] pp) is within noise (inside [-7.7, +7.7] pp)."
+   },
+   "task_outcome_breakdown": {
+    "repeats": 2,
+    "both_all_pass": 57,
+    "both_all_fail": 8,
+    "stochastic_tied": 6,
+    "discordant_A_gt_B": 10,
+    "discordant_B_gt_A": 8,
+    "any_stochastic_tasks": 22
+   },
+   "A_only_pass_tasks": [
+    "cancel-async-tasks",
+    "chess-best-move",
+    "model-extraction-relu-logits",
+    "mteb-retrieve"
+   ],
+   "B_only_pass_tasks": [
+    "configure-git-webserver",
+    "install-windows-3.11",
+    "make-doom-for-mips",
+    "query-optimize",
+    "regex-chess",
+    "video-processing"
+   ],
+   "A_better_details": [
+    {
+     "task": "adaptive-rejection-sampler",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 1
+    },
+    {
+     "task": "cancel-async-tasks",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "chess-best-move",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "circuit-fibsqrt",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 1
+    },
+    {
+     "task": "extract-elf",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "largest-eigenval",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "model-extraction-relu-logits",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-leaderboard",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-retrieve",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "protein-assembly",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ],
+   "B_better_details": [
+    {
+     "task": "configure-git-webserver",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "install-windows-3.11",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "make-doom-for-mips",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 2,
+     "B_to": 1
+    },
+    {
+     "task": "query-optimize",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "regex-chess",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 1,
+     "B_to": 1
+    },
+    {
+     "task": "torch-tensor-parallelism",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "train-fasttext",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "video-processing",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ]
+  },
+  "clean_in_both_arms": {
+   "n_tasks": 80,
+   "n_trials_A": 160,
+   "n_trials_B": 160,
+   "both_pass": 67,
+   "A_only_pass": 4,
+   "B_only_pass": 4,
+   "both_fail": 5,
+   "pass_at_k_A_pct": 88.75,
+   "pass_at_k_B_pct": 88.75,
+   "pass_at_k_delta_B_minus_A_pp": 0.0,
+   "mcnemar_exact_p": 1.0,
+   "avg_A_pct": 83.75,
+   "avg_B_pct": 81.25,
+   "avg_delta_B_minus_A_pp": -2.5,
+   "avg_micro_A_pct": 83.75,
+   "avg_micro_B_pct": 81.25,
+   "A_better_tasks": 8,
+   "B_better_tasks": 6,
+   "tied_tasks": 66,
+   "discordant_sign_p": 0.790527,
+   "bootstrap": {
+    "n_tasks": 80,
+    "repeats": 2,
+    "n_boot": 5000,
+    "seed": 42,
+    "A_mean_pct": 83.75,
+    "A_ci95_pct": [
+     76.25,
+     90.62
+    ],
+    "B_mean_pct": 81.25,
+    "B_ci95_pct": [
+     73.75,
+     88.12
+    ],
+    "delta_pp": -2.5,
+    "delta_ci95_pp": [
+     -8.12,
+     2.5
+    ],
+    "paired_se_pp": 2.74,
+    "mde_80_pp": 7.66,
+    "interpretation": "At N=80 tasks x K=2, this paired run can reliably detect >= 7.7 pp shifts (80% power, two-sided alpha=0.05); observed delta (-2.50 pp, 95% CI [-8.12, +2.50] pp) is within noise (inside [-7.7, +7.7] pp)."
+   },
+   "task_outcome_breakdown": {
+    "repeats": 2,
+    "both_all_pass": 57,
+    "both_all_fail": 5,
+    "stochastic_tied": 4,
+    "discordant_A_gt_B": 8,
+    "discordant_B_gt_A": 6,
+    "any_stochastic_tasks": 16
+   },
+   "A_only_pass_tasks": [
+    "cancel-async-tasks",
+    "chess-best-move",
+    "model-extraction-relu-logits",
+    "mteb-retrieve"
+   ],
+   "B_only_pass_tasks": [
+    "configure-git-webserver",
+    "install-windows-3.11",
+    "query-optimize",
+    "video-processing"
+   ],
+   "A_better_details": [
+    {
+     "task": "cancel-async-tasks",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "chess-best-move",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "extract-elf",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "largest-eigenval",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "model-extraction-relu-logits",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-leaderboard",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-retrieve",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "protein-assembly",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ],
+   "B_better_details": [
+    {
+     "task": "configure-git-webserver",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "install-windows-3.11",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "query-optimize",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "torch-tensor-parallelism",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "train-fasttext",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "video-processing",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ]
+  },
+  "clean_in_both_arms_equal_rep": {
+   "n_tasks": 80,
+   "n_trials_A": 160,
+   "n_trials_B": 160,
+   "both_pass": 67,
+   "A_only_pass": 4,
+   "B_only_pass": 4,
+   "both_fail": 5,
+   "pass_at_k_A_pct": 88.75,
+   "pass_at_k_B_pct": 88.75,
+   "pass_at_k_delta_B_minus_A_pp": 0.0,
+   "mcnemar_exact_p": 1.0,
+   "avg_A_pct": 83.75,
+   "avg_B_pct": 81.25,
+   "avg_delta_B_minus_A_pp": -2.5,
+   "avg_micro_A_pct": 83.75,
+   "avg_micro_B_pct": 81.25,
+   "A_better_tasks": 8,
+   "B_better_tasks": 6,
+   "tied_tasks": 66,
+   "discordant_sign_p": 0.790527,
+   "bootstrap": {
+    "n_tasks": 80,
+    "repeats": 2,
+    "n_boot": 5000,
+    "seed": 42,
+    "A_mean_pct": 83.75,
+    "A_ci95_pct": [
+     76.25,
+     90.62
+    ],
+    "B_mean_pct": 81.25,
+    "B_ci95_pct": [
+     73.75,
+     88.12
+    ],
+    "delta_pp": -2.5,
+    "delta_ci95_pp": [
+     -8.12,
+     2.5
+    ],
+    "paired_se_pp": 2.74,
+    "mde_80_pp": 7.66,
+    "interpretation": "At N=80 tasks x K=2, this paired run can reliably detect >= 7.7 pp shifts (80% power, two-sided alpha=0.05); observed delta (-2.50 pp, 95% CI [-8.12, +2.50] pp) is within noise (inside [-7.7, +7.7] pp)."
+   },
+   "task_outcome_breakdown": {
+    "repeats": 2,
+    "both_all_pass": 57,
+    "both_all_fail": 5,
+    "stochastic_tied": 4,
+    "discordant_A_gt_B": 8,
+    "discordant_B_gt_A": 6,
+    "any_stochastic_tasks": 16
+   },
+   "A_only_pass_tasks": [
+    "cancel-async-tasks",
+    "chess-best-move",
+    "model-extraction-relu-logits",
+    "mteb-retrieve"
+   ],
+   "B_only_pass_tasks": [
+    "configure-git-webserver",
+    "install-windows-3.11",
+    "query-optimize",
+    "video-processing"
+   ],
+   "A_better_details": [
+    {
+     "task": "cancel-async-tasks",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "chess-best-move",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "extract-elf",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "largest-eigenval",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "model-extraction-relu-logits",
+     "A": "2/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-leaderboard",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "mteb-retrieve",
+     "A": "1/2",
+     "B": "0/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "protein-assembly",
+     "A": "2/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ],
+   "B_better_details": [
+    {
+     "task": "configure-git-webserver",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "install-windows-3.11",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "query-optimize",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "torch-tensor-parallelism",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "train-fasttext",
+     "A": "1/2",
+     "B": "2/2",
+     "A_to": 0,
+     "B_to": 0
+    },
+    {
+     "task": "video-processing",
+     "A": "0/2",
+     "B": "1/2",
+     "A_to": 0,
+     "B_to": 0
+    }
+   ]
+  }
+ }
+}

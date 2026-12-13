@@ -1,0 +1,40 @@
+--- a/srt/layers/attention/flashattention_backend.py
++++ b/srt/layers/attention/flashattention_backend.py
+@@ -827,6 +827,26 @@
+                 # sees num_tokens_per_req (not 1) for all replays of this graph.
+                 self.forward_metadata.max_seq_len_q = num_tokens // bs
+         else:
++            if (
++                getattr(forward_batch, "captured_metadata_backend", None) is self
++                and type(self) is FlashAttentionBackend
++                and self.fa_impl_ver == 3
++                and not self.fa3_upgrades_to_fa4
++                and not self.needs_cpu_seq_lens
++                and encoder_lens is None
++                and not self.is_encoder_decoder
++                and forward_mode.is_draft_extend_v2()
++                and self.draft_extend_metadata_captured_in_graph()
++            ):
++                # The graph writes the lengths and live page-table columns.
++                # Publish the same bucket and host scalars as the eager rebuild.
++                metadata = self.draft_extend_metadata[bs]
++                metadata.max_seq_len_k = self.max_context_len
++                metadata.max_seq_len_q = max(spec_info.extend_seq_lens_cpu)
++                self.forward_metadata = metadata
++                self.forward_metadata_spec_decode_expand = None
++                return
++
+             # A stale non-None seq_lens_cpu buffer would under-size max_seq_pages
+             # (stale page-table rows -> OOB); force None under sync-free.
+             self._apply_cuda_graph_metadata(
+--- a/srt/speculative/eagle_draft_extend_cuda_graph_runner.py
++++ b/srt/speculative/eagle_draft_extend_cuda_graph_runner.py
+@@ -724,6 +724,8 @@
+             batch_size=bs,
+             forward_mode=self.forward_mode,
+             ragged_verify_layout=None,
++            # run_once records this backend's in-graph update for every bucket.
++            captured_metadata_backend=self.draft_extend_attn_backend,
+             input_ids=getattr(forward_batch, "input_ids", None),
+             req_pool_indices=buffers.req_pool_indices,
+             seq_lens=buffers.seq_lens,

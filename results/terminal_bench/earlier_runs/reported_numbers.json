@@ -1,0 +1,6 @@
+{
+ "_note": "Earlier 2-trial Terminal-Bench 2.1 runs (89 tasks x 2 trials) whose summaries were not archived as JSON; values transcribed from the run audit reports. The 2026-11-28 runs have full JSON summaries in the sibling folders.",
+ "2026-11-26_dense_vs_sparse_k2048_c64": {"dense_pass_pct": 71.91, "sparse_pass_pct": 71.91, "dense_timeouts": 32, "sparse_timeouts": 23, "solved_at_60_min_pct": {"dense": 37.6, "sparse": 65.7}},
+ "2026-11-26_sink_window_2048_only": {"pass_pct": 1.12, "solved_tasks": 1, "n_tasks": 89, "trials_per_task": 1},
+ "2026-11-27_bf16_dense_vs_sparse_k1024_c40": {"dense_pass_pct": 74.72, "sparse_pass_pct": 69.66, "dense_timeouts": 20, "sparse_timeouts": 27, "note": "host load above the run-validity threshold in both arms (disturbed run)"}
+}

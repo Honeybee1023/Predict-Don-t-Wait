@@ -1,0 +1,460 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #8: Fix Virtual->Physical Mamba Slot Translation, Zombie ReplaySSM Cursor
+#        Lifecycle Across HybridReqToTokenPool / UnifiedMambaSlotAllocator /
+#        MambaCheckpointPool, and Zero-Sync ReplaySSM Cursor Advance
+# Motivation:
+#   1. Virtual->Physical Mamba Slot Mismatch under UnifiedHybridReqToTokenPool:
+#      Under unified memory pools, `req.mamba_pool_idx`, `get_mamba_indices()`,
+#      and `batch.mamba_track_indices` carry VIRTUAL slot IDs that must be
+#      translated via `req_pool.translate_mamba_indices(...)` before indexing
+#      physical `MambaPool` tensors (`temporal`, `conv`, `replayssm_*`).
+#      Six upstream call sites currently index physical buffers with raw
+#      virtual IDs:
+#        - `memory_pool.py` (`HybridReqToTokenPool.alloc` L1315-1322)
+#        - `spec_utils.py` (all 3 ReplaySSM verify commits: GDN fold L874/886,
+#          GDN spec L908, KDA fold L961/998)
+#        - `hybrid_linear_attn_backend.py` (`update_mamba_state_after_mtp_verify`
+#          L1227/1237 `mamba_track_indices`)
+#        - `mamba_radix_cache.py` (L570-571) & `mamba_component.py` (L531-532)
+#   2. Zombie ReplaySSM / Deferred-Commit Slot Lifecycle Hygiene:
+#      - `HybridReqToTokenPool.clear()` (`/flush_cache`), `MambaPool.clear_slots()`,
+#        `HybridReqToTokenPool.{free_mamba_cache,_alloc_ping_pong_buffer,set_mamba_ping_pong_slot}`,
+#        `UnifiedMambaSlotAllocator.{free,clear,alloc_group_end}`, and
+#        `MambaCheckpointPool.load_to_active()` do not clear physical ReplaySSM
+#        cursors (`replayssm_write_pos`, `replayssm_cache_base`, `replayssm_is_flush`),
+#        allowing zombie cursors to survive `/flush_cache`, slot wraparound, or
+#        ping-pong reuse. For `UnifiedMambaSlotAllocator.free()`, virtual->physical
+#        translation MUST execute strictly BEFORE `self._multi_ended_allocator.free()`
+#        invalidates `virtual_to_physical`.
+#   3. Unnecessary CPU-GPU Syncs in ReplaySSM Decode Hotpath:
+#      - `HybridLinearAttnBackend._forward_metadata` (L155, L167) and
+#        `init_forward_metadata_replay_cuda_graph` (L636, L648) invoke
+#        `slots[valid_mask]` (`torch.nonzero`) and `torch.unique(valid_slots)`
+#        on every decode step (2x `cudaStreamSynchronize()` per step) just to
+#        skip `-1` padded rows. Using GPU-only `torch.where(slots >= 0, ...)` +
+#        `write_pos_buf.scatter_(0, safe_slots, ...)` eliminates both syncs
+#        while keeping reserved padding slot 0 untouched.
+#      - `HybridReqToTokenPool.alloc` resets ReplaySSM cursors in one batched
+#        GPU op instead of 3 scalar indexing ops per request.
+# Fixes:
+#   1. memory_pool.py: add zero-sync `MambaPool.clear_replayssm_cursors()`, call
+#      it in `clear_slots()`, batched in `HybridReqToTokenPool.alloc()`, on
+#      ping-pong alloc/assign (`_alloc_ping_pong_buffer`, `set_mamba_ping_pong_slot`),
+#      strictly pre-free in `free_mamba_cache()`, and on `/flush_cache` (`clear()`).
+#   2. unified_memory_pool.py: bind `mamba_pool` into `UnifiedMambaSlotAllocator`
+#      to clear translated physical cursors pre-free in `free()` and wipe on
+#      `clear()`; route `alloc_group_end()` through `self.free()`.
+#   3. mamba_checkpoint_pool.py: clear ReplaySSM cursors on `active_slots` in
+#      `load_to_active()`.
+#   4. mamba_radix_cache.py & unified_cache/components/mamba_component.py:
+#      translate `req.mamba_pool_idx` before reading/clearing ReplaySSM cursors.
+#   5. speculative/spec_utils.py: translate `state_batch_indices` and
+#      `mamba_track_indices` across all 3 ReplaySSM verify commit branches.
+#   6. hybrid_linear_attn_backend.py: eliminate `nonzero`/`torch.unique` syncs
+#      in eager and CG-replay ReplaySSM cursor advance; translate
+#      `mamba_track_indices` in `update_mamba_state_after_mtp_verify()`.
+# Apply to sgl-project/sglang repo: git apply pr8_hybrid_req_pool_and_mamba_slot_allocator.patch
+# Apply to installed site-packages/: patch -p2 < pr8_hybrid_req_pool_and_mamba_slot_allocator.patch
+--- a/python/sglang/srt/mem_cache/memory_pool.py
++++ b/python/sglang/srt/mem_cache/memory_pool.py
+@@ -906,15 +906,47 @@
+     def _should_fuse_slot_ops(self) -> bool:
+         return self._conv_fuse_ok and not envs.SGLANG_DISABLE_FUSED_MAMBA_SLOT_OPS.get()
+ 
++    def clear_replayssm_cursors(
++        self, indices: Optional[torch.Tensor] = None
++    ) -> None:
++        """Reset per-slot ReplaySSM ring cursors (physical slot IDs, zero-sync).
++
++        Safe no-op when ReplaySSM is disabled. Ignores sentinel indices (< 0)
++        via GPU-only masking so callers never trigger CPU-GPU syncs.
++        """
++        cursors = (
++            self.replayssm_write_pos,
++            self.replayssm_cache_base,
++            self.replayssm_is_flush,
++        )
++        active_cursors = tuple(c for c in cursors if c is not None)
++        if not active_cursors:
++            return
++        if indices is None:
++            for c in active_cursors:
++                c.zero_()
++            return
++        if indices.numel() == 0:
++            return
++        flat = indices.reshape(-1).to(
++            device=active_cursors[0].device, dtype=torch.long
++        )
++        valid_mask = flat >= 0
++        safe_idx = flat.clamp(min=0)
++        for c in active_cursors:
++            cur = c[safe_idx]
++            c.scatter_(0, safe_idx, torch.where(valid_mask, torch.zeros_like(cur), cur))
++
+     def clear_slots(self, indices: torch.Tensor):
+         """Zero out mamba state at the given pool indices. Must run on forward stream."""
+         if self._should_fuse_slot_ops():
+             from sglang.srt.mem_cache.mamba_slot_fused import fused_clear_conv_slots
+ 
+             fused_clear_conv_slots(self._conv_slot_desc, indices)
+             temporal = self.mamba_cache.temporal
+             if temporal.numel() > 0:
+                 temporal[:, indices] = 0
++            self.clear_replayssm_cursors(indices)
+             return
+         if not _is_npu:
+             need_size = len(indices)
+@@ -935,6 +967,7 @@
+                 t[:, indices] = 0
+             t = self.mamba_cache.temporal
+             t[:, indices] = 0
++        self.clear_replayssm_cursors(indices)
+ 
+     def copy_from(self, src_indices: torch.Tensor, dst_indices: torch.Tensor):
+         """Clone mamba state (conv + temporal) from src slots into dst slots.
+@@ -1297,6 +1330,7 @@
+             return None
+ 
+         mamba_indices: list[torch.Tensor] = []
++        fresh_mamba_indices: list[torch.Tensor] = []
+         mamba_ping_pong_track_buffers: list[torch.Tensor] = []
+         for req in reqs:
+             if req.mamba_pool_idx is not None:  # for radix cache / continuing chunked
+@@ -1308,23 +1342,20 @@
+                 ), f"Not enough space for mamba cache, try to increase --mamba-full-memory-ratio or --max-mamba-cache-size. {mid=}, {self.mamba_pool.size=}, {self.mamba_allocator.available_size()=}, {len(reqs)=}"
+                 req.mamba_pool_idx = mid[0]
+                 req.mamba_needs_clear = True
+-                # GDN ReplaySSM: a freshly (re)assigned slot starts an empty
+-                # ring. write_pos=0 means "ring empty", so the decode kernel
+-                # ignores ring contents and reads only the checkpoint state
+-                # (the post-prefill state that prefill wrote into this slot).
+-                if self.mamba_pool.replayssm_write_pos is not None:
+-                    self.mamba_pool.replayssm_write_pos[req.mamba_pool_idx] = 0
+-                # ReplaySSM spec-verify ring: an empty ring also resets the
+-                # circular origin + flush flag so the first verify step on this
+-                # freshly-prefilled slot reconstructs from the checkpoint alone.
+-                if self.mamba_pool.replayssm_cache_base is not None:
+-                    self.mamba_pool.replayssm_cache_base[req.mamba_pool_idx] = 0
+-                    self.mamba_pool.replayssm_is_flush[req.mamba_pool_idx] = 0
++                fresh_mamba_indices.append(req.mamba_pool_idx)
+             mamba_indices.append(req.mamba_pool_idx)
+             if self.enable_mamba_extra_buffer:
+                 if req.mamba_ping_pong_track_buffer is None:
+                     self._alloc_ping_pong_buffer(req)
+                 mamba_ping_pong_track_buffers.append(req.mamba_ping_pong_track_buffer)
++        if fresh_mamba_indices:
++            # GDN ReplaySSM: freshly (re)assigned slots start with empty rings.
++            # Translate virtual->physical once for the batch before resetting
++            # physical pool cursors (zero CPU-GPU syncs).
++            phys_fresh = self.translate_mamba_indices(
++                torch.stack(fresh_mamba_indices)
++            )
++            self.mamba_pool.clear_replayssm_cursors(phys_fresh)
+         assert len(select_index) == len(
+             mamba_indices
+         ), "Not enough space for mamba cache, try to increase --mamba-full-memory-ratio or --max-mamba-cache-size."
+@@ -1422,6 +1453,7 @@
+         buf[:n] = slots
+         req.mamba_ping_pong_track_buffer = buf
+         req.mamba_next_track_idx = 0
++        self.mamba_pool.clear_replayssm_cursors(self.translate_mamba_indices(slots))
+ 
+     def set_mamba_ping_pong_slot(self, req: Req, idx: int, value):
+         """Update a ping-pong slot value and sync the device-side mapping.
+@@ -1434,6 +1466,10 @@
+         self.req_index_to_mamba_ping_pong_track_buffer_mapping[req.req_pool_idx] = (
+             req.mamba_ping_pong_track_buffer
+         )
++        if isinstance(value, torch.Tensor):
++            self.mamba_pool.clear_replayssm_cursors(
++                self.translate_mamba_indices(value.reshape(1))
++            )
+ 
+     def donate_mamba_ping_pong_slot(
+         self, req: Req, new_slot: torch.Tensor
+@@ -1465,6 +1501,10 @@
+     ):
+         mamba_index = req.mamba_pool_idx
+         assert mamba_index is not None, "double free? mamba_index is None"
++        # Translate virtual->physical and clear cursors strictly BEFORE freeing
++        # so UnifiedMambaSlotAllocator's v2p mapping is still live.
++        mamba_idx_1d = mamba_index.unsqueeze(0)
++        self.mamba_pool.clear_replayssm_cursors(self.translate_mamba_indices(mamba_idx_1d))
+         self.mamba_allocator.free(mamba_index.unsqueeze(0))
+         req.mamba_pool_idx = None
+ 
+@@ -1505,6 +1545,10 @@
+                         mamba_ping_pong_track_buffer_to_free != -1
+                     ]
+                 )
++            if mamba_ping_pong_track_buffer_to_free.numel() > 0:
++                self.mamba_pool.clear_replayssm_cursors(
++                    self.translate_mamba_indices(mamba_ping_pong_track_buffer_to_free)
++                )
+             self.mamba_allocator.free(mamba_ping_pong_track_buffer_to_free)
+             # Match the req.mamba_pool_idx=None clear above so the next
+             # alloc() doesn't see a stale ping-pong reference on the req
+@@ -1517,6 +1561,7 @@
+         logger.info("Reset HybridReqToTokenPool")
+         super().clear()
+         self.mamba_allocator.clear()
++        self.mamba_pool.clear_replayssm_cursors(None)
+         # The int8 checkpoint pool holds radix-cached states in its own slots; a
+         # flush/reset drops the radix tree, so its slots must be released too,
+         # otherwise the (now unreferenced) slots leak and break the int8-pool
+--- a/python/sglang/srt/mem_cache/unified_memory_pool.py
++++ b/python/sglang/srt/mem_cache/unified_memory_pool.py
+@@ -800,11 +800,12 @@
+     NOT clear state — clearing is deferred to ``UnifiedMambaPool.clear_slots``.
+     """
+ 
+-    def __init__(self, mea, max_size: int, device: str):
++    def __init__(self, mea, max_size: int, device: str, mamba_pool=None):
+         self._multi_ended_allocator = mea
+         self._max_size = max_size  # excludes reserved slot 0
+         self._device = device
+         self._alloc_iter = None  # active alloc_group batch iterator
++        self._mamba_pool = mamba_pool
+ 
+     # -- translation (owns the v<->p mapping) --
+ 
+@@ -859,10 +860,17 @@
+         return self._multi_ended_allocator.alloc(need_size)  # VIRTUAL ids
+ 
+     def free(self, free_index: torch.Tensor):
++        if self._mamba_pool is not None and free_index.numel() > 0:
++            # Translate virtual->physical strictly BEFORE releasing virtual ids
++            # while virtual_to_physical is still live.
++            phys = self.translate(free_index)
++            self._mamba_pool.clear_replayssm_cursors(phys)
+         return self._multi_ended_allocator.free(free_index)
+ 
+     def clear(self):
+         self._alloc_iter = None
++        if self._mamba_pool is not None:
++            self._mamba_pool.clear_replayssm_cursors(None)
+         return self._multi_ended_allocator.clear()
+ 
+     def alloc_group_begin(self, num_reqs: int):
+@@ -878,7 +886,7 @@
+         if self._alloc_iter is not None:
+             remaining = list(self._alloc_iter)
+             if remaining:
+-                self._multi_ended_allocator.free(torch.cat(remaining))
++                self.free(torch.cat(remaining))
+         self._alloc_iter = None
+ 
+     def is_slot_allocated(self, slot) -> bool:
+@@ -1164,6 +1172,7 @@
+         allocator.mamba_allocator,
+         max_size=req_to_token_pool._shared_mamba_size,
+         device=device,
++        mamba_pool=req_to_token_pool.mamba_pool,
+     )
+     # `_mamba_translate` feeds the HiCache offload path, GATED OFF here — wired but inert.
+     req_to_token_pool.mamba_allocator = mamba_slot_allocator
+--- a/python/sglang/srt/mem_cache/mamba_checkpoint_pool.py
++++ b/python/sglang/srt/mem_cache/mamba_checkpoint_pool.py
+@@ -257,6 +257,8 @@
+         self.temporal.copy_to_pool(cache.temporal, ckpt_slots, active_slots)
+         for i, c in enumerate(self.conv):
+             cache.conv[i][:, active_slots] = c[:, ckpt_slots].to(cache.conv[i].dtype)
++        if hasattr(active_mamba_pool, "clear_replayssm_cursors"):
++            active_mamba_pool.clear_replayssm_cursors(active_slots)
+ 
+     @staticmethod
+     def estimate_mem_usage_bytes(
+--- a/python/sglang/srt/mem_cache/mamba_radix_cache.py
++++ b/python/sglang/srt/mem_cache/mamba_radix_cache.py
+@@ -567,8 +567,13 @@
+                 # with its key length. page_size is asserted == 1, so no realign.
+                 write_pos_buf = self.req_to_token_pool.mamba_pool.replayssm_write_pos
+                 if write_pos_buf is not None:
+-                    cache_len -= int(write_pos_buf[req.mamba_pool_idx].item())
+-                    write_pos_buf[req.mamba_pool_idx] = 0
++                    phys_idx = self.req_to_token_pool.translate_mamba_indices(
++                        req.mamba_pool_idx.unsqueeze(0)
++                    )
++                    cache_len -= int(write_pos_buf[phys_idx[0]].item())
++                    self.req_to_token_pool.mamba_pool.clear_replayssm_cursors(
++                        phys_idx
++                    )
+             if cache_len is None:
+                 cache_len = 0
+             if cache_len != len(token_ids):
+--- a/python/sglang/srt/mem_cache/unified_cache/components/mamba_component.py
++++ b/python/sglang/srt/mem_cache/unified_cache/components/mamba_component.py
+@@ -528,8 +528,13 @@
+                     self.cache.req_to_token_pool.mamba_pool.replayssm_write_pos
+                 )
+                 if write_pos_buf is not None:
+-                    cache_len -= int(write_pos_buf[req.mamba_pool_idx].item())
+-                    write_pos_buf[req.mamba_pool_idx] = 0
++                    phys_idx = self.cache.req_to_token_pool.translate_mamba_indices(
++                        req.mamba_pool_idx.unsqueeze(0)
++                    )
++                    cache_len -= int(write_pos_buf[phys_idx[0]].item())
++                    self.cache.req_to_token_pool.mamba_pool.clear_replayssm_cursors(
++                        phys_idx
++                    )
+ 
+         if is_finished:
+             if cache_len is None:
+--- a/python/sglang/srt/speculative/spec_utils.py
++++ b/python/sglang/srt/speculative/spec_utils.py
+@@ -871,7 +871,14 @@
+         )
+ 
+         spec_state = req_pool.get_speculative_mamba2_params_all_layers()
+-        state_batch_indices = req_pool.get_mamba_indices(batch.req_pool_indices)
++        state_batch_indices = req_pool.translate_mamba_indices(
++            req_pool.get_mamba_indices(batch.req_pool_indices)
++        )
++        track_indices = (
++            req_pool.translate_mamba_indices(batch.mamba_track_indices)
++            if batch.mamba_track_indices is not None
++            else None
++        )
+         last_correct_step_indices, mamba_steps_to_track = _verify_commit_step_indices(
+             batch=batch,
+             accept_index=accept_index,
+@@ -883,7 +890,7 @@
+             state_batch_indices=state_batch_indices,
+             accept_lens=accept_lens,
+             last_correct_step_indices=last_correct_step_indices,
+-            mamba_track_indices=batch.mamba_track_indices,
++            mamba_track_indices=track_indices,
+             mamba_steps_to_track=mamba_steps_to_track,
+             null_block_id=-1,
+         )
+@@ -905,7 +912,9 @@
+ 
+         spec_state = req_pool.get_speculative_mamba2_params_all_layers()
+         bs = accept_lens.shape[0]
+-        state_batch_indices = req_pool.get_mamba_indices(batch.req_pool_indices)
++        state_batch_indices = req_pool.translate_mamba_indices(
++            req_pool.get_mamba_indices(batch.req_pool_indices)
++        )
+         # Advance the per-slot circular cursors by the accepted count (incl. the
+         # bonus token). max_cache_len = ring length L = replayssm_d.shape[-2].
+         commit_gdn_replayssm_spec(
+@@ -958,7 +967,9 @@
+ 
+         spec_state = req_pool.get_speculative_mamba2_params_all_layers()
+         bs = accept_lens.shape[0]
+-        state_batch_indices = req_pool.get_mamba_indices(batch.req_pool_indices)
++        state_batch_indices = req_pool.translate_mamba_indices(
++            req_pool.get_mamba_indices(batch.req_pool_indices)
++        )
+         accept_indices_offset = torch.arange(
+             0,
+             bs * draft_token_num,
+@@ -975,7 +986,11 @@
+         # the track ping-pong slot (mirrors the regular commit's
+         # mamba_steps_to_track); commit_kda_replayssm_spec folds it in one pass, so
+         # `temporal` stays current and no device-side force-flush is needed.
+-        mamba_track_indices = batch.mamba_track_indices
++        mamba_track_indices = (
++            req_pool.translate_mamba_indices(batch.mamba_track_indices)
++            if batch.mamba_track_indices is not None
++            else None
++        )
+         mamba_steps_to_track = None
+         if mamba_track_indices is not None:
+             ti = get_exec().mamba.mamba_track_interval
+--- a/python/sglang/srt/layers/attention/hybrid_linear_attn_backend.py
++++ b/python/sglang/srt/layers/attention/hybrid_linear_attn_backend.py
+@@ -152,27 +152,21 @@
+                 # Advance only valid slots, scattered over unique slots (dup-index
+                 # race; padded rows clamp to 0); a forced flush -> next write_pos 0.
+                 valid_mask = slots >= 0
+-                valid_slots = slots[valid_mask]
+-                if valid_slots.numel() > 0:
+-                    flushed = replayssm_write_pos == (L - 1)
+-                    if replayssm_force_flush is not None:
+-                        flushed = flushed | (replayssm_force_flush != 0)
+-                    next_pos = torch.where(
+-                        flushed,
+-                        torch.zeros_like(replayssm_write_pos),
+-                        (replayssm_write_pos + 1) % L,
+-                    )
+-                    # Dedup: rows sharing a slot share write_pos/flush, so the
+-                    # scattered value is identical regardless of which row wins.
+-                    uniq_slots, inv = torch.unique(valid_slots, return_inverse=True)
+-                    next_for_valid = next_pos[valid_mask]
+-                    new_vals = torch.empty(
+-                        uniq_slots.shape[0],
+-                        dtype=write_pos_buf.dtype,
+-                        device=write_pos_buf.device,
+-                    )
+-                    new_vals[inv] = next_for_valid.to(write_pos_buf.dtype)
+-                    write_pos_buf[uniq_slots] = new_vals
++                flushed = replayssm_write_pos == (L - 1)
++                if replayssm_force_flush is not None:
++                    flushed = flushed | (replayssm_force_flush != 0)
++                next_pos = torch.where(
++                    flushed,
++                    torch.zeros_like(replayssm_write_pos),
++                    (replayssm_write_pos + 1) % L,
++                )
++                # Zero-sync GPU scatter: rows sharing a slot compute identical
++                # next_pos, and padded rows (-1 -> reserved slot 0) write back
++                # their existing value without torch.nonzero / torch.unique syncs.
++                write_vals = torch.where(
++                    valid_mask, next_pos.to(write_pos_buf.dtype), replayssm_write_pos
++                )
++                write_pos_buf.scatter_(0, safe_slots, write_vals)
+         elif forward_batch.forward_mode.is_extend(include_draft_extend_v2=True):
+             if forward_batch.forward_mode.is_draft_extend_v2():
+                 # DRAFT_EXTEND_V2 runs only full-attn layers in the draft model;
+@@ -633,27 +627,19 @@
+                     # Advance only valid (non-padded) slots; a forced flush empties
+                     # the ring -> next write_pos 0, like the natural L-1 wrap.
+                     valid_mask = slots >= 0
+-                    valid_slots = slots[valid_mask]
+-                    if valid_slots.numel() > 0:
+-                        cur_pos = write_pos_buf[safe_slots]
+-                        flushed = cur_pos == (L - 1)
+-                        if force_flush_dev is not None:
+-                            flushed = flushed | (force_flush_dev != 0)
+-                        next_pos = torch.where(
+-                            flushed,
+-                            torch.zeros_like(cur_pos),
+-                            (cur_pos + 1) % L,
+-                        )
+-                        # Dedup; rows sharing a slot share write_pos+flush.
+-                        uniq_slots, inv = torch.unique(valid_slots, return_inverse=True)
+-                        next_for_valid = next_pos[valid_mask]
+-                        new_vals = torch.empty(
+-                            uniq_slots.shape[0],
+-                            dtype=write_pos_buf.dtype,
+-                            device=write_pos_buf.device,
+-                        )
+-                        new_vals[inv] = next_for_valid.to(write_pos_buf.dtype)
+-                        write_pos_buf[uniq_slots] = new_vals
++                    cur_pos = write_pos_buf[safe_slots]
++                    flushed = cur_pos == (L - 1)
++                    if force_flush_dev is not None:
++                        flushed = flushed | (force_flush_dev != 0)
++                    next_pos = torch.where(
++                        flushed,
++                        torch.zeros_like(cur_pos),
++                        (cur_pos + 1) % L,
++                    )
++                    write_vals = torch.where(
++                        valid_mask, next_pos.to(write_pos_buf.dtype), cur_pos
++                    )
++                    write_pos_buf.scatter_(0, safe_slots, write_vals)
+         if forward_mode.is_decode_or_idle():
+             if num_padding == 0:
+                 self.query_start_loc_list[bs - 1].copy_(
+@@ -1214,6 +1200,8 @@
+         # only hit by the direct callers. Chain layout only (topk <= 1), so
+         # accept_lens == last_correct_step_indices + 1.
+         mamba_pool = req_pool.mamba_pool
++        if mamba_track_indices is not None:
++            mamba_track_indices = req_pool.translate_mamba_indices(mamba_track_indices)
+         if getattr(mamba_pool, "replayssm_is_kda", False):
+             from sglang.kernels.ops.attention.fla.kda_replayssm_spec_decode import (
+                 commit_kda_replayssm_after_verify,

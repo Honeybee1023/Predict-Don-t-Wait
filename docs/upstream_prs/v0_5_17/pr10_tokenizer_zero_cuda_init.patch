@@ -1,0 +1,231 @@
+# Upstream PR Patch for sgl-project/sglang (v0.5.23+)
+# PR #10: Avoid Eager CUDA Context Initialization in CPU-Only tokenizer_worker
+#         and detokenizer_manager Processes
+# Motivation:
+#   Every CPU-only tokenizer_worker (--tokenizer-worker-num 8) and
+#   detokenizer_manager process currently creates a ~650-772 MiB CUDA primary
+#   context on GPU 0 (~5.3-6.0 GiB TP0 VRAM leaked, causing TP0-only OOMs under
+#   high --mem-fraction-static). Two import chains trigger CUDA initialization:
+#     1. sglang/srt/utils/common.py:313 unconditionally runs `import sgl_kernel`
+#        at module import time solely to probe Intel AMX support, which runs
+#        sgl_kernel/load_utils.py:21 (`torch.cuda.current_device()`) and
+#        flashinfer (`torch.cuda.get_device_properties(0)`).
+#     2. Transitive imports from server_args -> dllm/config -> model_config ->
+#        layers/quantization also pull in sgl_kernel / flashinfer in spawned
+#        detokenizer and multi-worker HTTP/tokenizer subprocesses.
+# Fixes:
+#   1. utils/common.py: defer `import sgl_kernel` out of module top-level into
+#      lazy cached `cpu_has_amx_support()` (short-circuiting on non-AMX CPUs and
+#      caching a plain global bool for torch.compile safety); add
+#      `without_cuda_visible_devices()` context manager.
+#   2. entrypoints/engine.py: spawn CPU-only detokenizer & detokenizer_router
+#      subprocesses under `without_cuda_visible_devices()`.
+#   3. managers/scheduler.py & entrypoints/http_server.py: expose `is_multimodal`
+#      in `get_init_info()` and spawn multi-worker (`tokenizer_worker_num > 1`)
+#      HTTP/tokenizer workers under `without_cuda_visible_devices()` for text-only
+#      models while preserving CUDA visibility for multimodal `cuda_ipc` transport
+#      and all GPU scheduler workers.
+# Apply to sgl-project/sglang repo: git apply pr10_tokenizer_zero_cuda_init.patch
+# Apply to installed site-packages/: patch -p2 < pr10_tokenizer_zero_cuda_init.patch
+--- a/python/sglang/srt/utils/common.py
++++ b/python/sglang/srt/utils/common.py
+@@ -310,24 +310,43 @@
+ 
+ 
+ try:
+-    import sgl_kernel  # noqa: F401
+-
+-    is_intel_amx_backend_available = hasattr(
+-        torch.ops.sgl_kernel, "convert_weight_packed"
+-    )
+-except:
+-    is_intel_amx_backend_available = False
+-
+-try:
+     # move torch.cpu._is_amx_tile_supported() from cpu_has_amx_support
+     # to support torch compile
+     is_amx_tile_supported = torch.cpu._is_amx_tile_supported()
+ except:
+     is_amx_tile_supported = False
+ 
++_is_intel_amx_backend_available: Optional[bool] = None
++
+ 
+ def cpu_has_amx_support():
+-    return is_amx_tile_supported and is_intel_amx_backend_available
++    global _is_intel_amx_backend_available
++    if not is_amx_tile_supported:
++        return False
++    if _is_intel_amx_backend_available is None:
++        try:
++            import sgl_kernel  # noqa: F401
++
++            _is_intel_amx_backend_available = hasattr(
++                torch.ops.sgl_kernel, "convert_weight_packed"
++            )
++        except Exception:
++            _is_intel_amx_backend_available = False
++    return _is_intel_amx_backend_available
++
++
++@contextmanager
++def without_cuda_visible_devices():
++    """Temporarily hide CUDA devices while spawning CPU-only worker processes."""
++    prev = os.environ.get("CUDA_VISIBLE_DEVICES")
++    os.environ["CUDA_VISIBLE_DEVICES"] = ""
++    try:
++        yield
++    finally:
++        if prev is None:
++            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
++        else:
++            os.environ["CUDA_VISIBLE_DEVICES"] = prev
+ 
+ 
+ def use_intel_amx_backend(layer):
+--- a/python/sglang/srt/entrypoints/engine.py
++++ b/python/sglang/srt/entrypoints/engine.py
+@@ -115,6 +115,7 @@
+     numa_utils,
+     set_prometheus_multiproc_dir,
+     set_ulimit,
++    without_cuda_visible_devices,
+ )
+ from sglang.srt.utils.msgspec_utils import msgspec_to_builtins
+ from sglang.srt.utils.network import (
+@@ -960,7 +961,8 @@
+                 target=run_detokenizer_process_func,
+                 args=(server_args, port_args),
+             )
+-            proc.start()
++            with without_cuda_visible_devices():
++                proc.start()
+             processes.append(proc)
+             names.append("detokenizer")
+             return processes, names
+@@ -975,7 +977,8 @@
+                     target=run_detokenizer_process_func,
+                     args=(server_args, port_args),
+                 )
+-                proc.start()
++                with without_cuda_visible_devices():
++                    proc.start()
+                 processes.append(proc)
+                 names.append(f"detokenizer_{i}")
+                 worker_ipc_names.append(worker_ipc)
+@@ -986,7 +989,8 @@
+             target=run_multi_detokenizer_router_process,
+             args=(worker_ipc_names, server_args, port_args),
+         )
+-        router_proc.start()
++        with without_cuda_visible_devices():
++            router_proc.start()
+         processes.append(router_proc)
+         names.append("detokenizer_router")
+ 
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -1615,6 +1615,7 @@
+             "max_total_num_tokens": self.max_total_num_tokens,
+             "max_req_input_len": self.max_req_input_len,
+             "startup_time": self.startup_time,
++            "is_multimodal": self.model_config.is_multimodal,
+         }
+ 
+         return result_dict
+--- a/python/sglang/srt/entrypoints/http_server.py
++++ b/python/sglang/srt/entrypoints/http_server.py
+@@ -26,7 +26,7 @@
+ import threading
+ import time
+ import uuid
+-from contextlib import asynccontextmanager
++from contextlib import asynccontextmanager, nullcontext
+ from http import HTTPStatus
+ from typing import (
+     Annotated,
+@@ -173,6 +173,7 @@
+     is_mps,
+     kill_process_tree,
+     set_uvicorn_logging_configs,
++    without_cuda_visible_devices,
+ )
+ from sglang.srt.utils.auth import AuthLevel, app_has_admin_force_endpoints, auth_level
+ from sglang.srt.utils.json_response import (
+@@ -2628,37 +2629,45 @@
+                     "SSL refresh will be disabled."
+                 )
+ 
+-            if server_args.enable_http2:
+-                logger.info(
+-                    f"Starting embedded Granian HTTP/2 server on "
+-                    f"{server_args.host}:{server_args.port}"
+-                )
+-                _run_granian_server(
+-                    host=server_args.host,
+-                    port=server_args.port,
+-                    log_level=server_args.log_level_http or server_args.log_level,
+-                    tokenizer_worker_num=server_args.tokenizer_worker_num,
+-                    ssl_certfile=server_args.ssl_certfile,
+-                    ssl_keyfile=server_args.ssl_keyfile,
+-                    ssl_ca_certs=server_args.ssl_ca_certs,
+-                    ssl_keyfile_password=server_args.ssl_keyfile_password,
+-                )
+-            else:
+-                uvicorn.run(
+-                    "sglang.srt.entrypoints.http_server:app",
+-                    host=server_args.host,
+-                    port=server_args.port,
+-                    root_path=server_args.fastapi_root_path,
+-                    log_level=server_args.log_level_http or server_args.log_level,
+-                    timeout_keep_alive=envs.SGLANG_TIMEOUT_KEEP_ALIVE.get(),
+-                    timeout_worker_healthcheck=envs.SGLANG_UVICORN_WORKER_HEALTHCHECK_TIMEOUT.get(),
+-                    loop="uvloop",
+-                    workers=server_args.tokenizer_worker_num,
+-                    ssl_keyfile=server_args.ssl_keyfile,
+-                    ssl_certfile=server_args.ssl_certfile,
+-                    ssl_ca_certs=server_args.ssl_ca_certs,
+-                    ssl_keyfile_password=server_args.ssl_keyfile_password,
+-                )
++            # Text-only HTTP/tokenizer workers do not use CUDA (multimodal
++            # models may still use CUDA IPC tensor transport).
++            worker_cuda_ctx = (
++                without_cuda_visible_devices()
++                if not scheduler_infos[0].get("is_multimodal", True)
++                else nullcontext()
++            )
++            with worker_cuda_ctx:
++                if server_args.enable_http2:
++                    logger.info(
++                        f"Starting embedded Granian HTTP/2 server on "
++                        f"{server_args.host}:{server_args.port}"
++                    )
++                    _run_granian_server(
++                        host=server_args.host,
++                        port=server_args.port,
++                        log_level=server_args.log_level_http or server_args.log_level,
++                        tokenizer_worker_num=server_args.tokenizer_worker_num,
++                        ssl_certfile=server_args.ssl_certfile,
++                        ssl_keyfile=server_args.ssl_keyfile,
++                        ssl_ca_certs=server_args.ssl_ca_certs,
++                        ssl_keyfile_password=server_args.ssl_keyfile_password,
++                    )
++                else:
++                    uvicorn.run(
++                        "sglang.srt.entrypoints.http_server:app",
++                        host=server_args.host,
++                        port=server_args.port,
++                        root_path=server_args.fastapi_root_path,
++                        log_level=server_args.log_level_http or server_args.log_level,
++                        timeout_keep_alive=envs.SGLANG_TIMEOUT_KEEP_ALIVE.get(),
++                        timeout_worker_healthcheck=envs.SGLANG_UVICORN_WORKER_HEALTHCHECK_TIMEOUT.get(),
++                        loop="uvloop",
++                        workers=server_args.tokenizer_worker_num,
++                        ssl_keyfile=server_args.ssl_keyfile,
++                        ssl_certfile=server_args.ssl_certfile,
++                        ssl_ca_certs=server_args.ssl_ca_certs,
++                        ssl_keyfile_password=server_args.ssl_keyfile_password,
++                    )
+     finally:
+         if server_args.tokenizer_worker_num > 1:
+             if multi_tokenizer_args_shm is not None:
