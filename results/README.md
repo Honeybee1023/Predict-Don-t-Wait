@@ -11,6 +11,8 @@ figure from these files. Mass@k (attention coverage) values are stored as fracti
 | Decode-cycle latency, cycle anatomy, sparse-stream activity, Figure 1a | `decode_speed/{dense,sparse}_{c32_64k,c64_64k,c32_128k}.json` | `nsys_contention.wall_ms` (cycle time), `steady_steps`, `categories_us_per_step` and `top_kernels` (per-kernel Nsight breakdown), `drive.sgl_pure_tps_p50` (tok/s), `drive.accept_len_p50`, `extra_env` (every serving flag; the sparse runs fell back to k=4096, see the report) |
 | Scheduling design space (b), quiet 3-arm study | `decode_speed/quiet_overlap_d16_k2048/summary.json` | step time per shape: `q_floor_ar64` (recent-k proxy), `q_d16v2_ser_nc1` (serial), `q_d16v2_s1ar_gar32_c400_nc1` (overlap) |
 | | `decode_speed/bench_receipt.json` | pass/fail of the six runs |
+| Scheduling design space (a), historical builds | `decode_speed/fp8_scorer_cta_sweep/` | FP8 D128 traces at 132 and 336 scorer CTAs (32x128K) |
+| | `decode_speed/early_bf16_scheduling_reported.json` | early BF16 32x64K builds, transcribed (raw traces not archived) |
 | Terminal-Bench table, Figure 1b | `terminal_bench/final_5x/dense_fp8_final_summary.json` | full summary of the dense arm: per-task pass counts and durations, wall-clock progress, router call statistics |
 | | `terminal_bench/final_5x/sparse_d128_s4_reported.json` | sparse arm and 8-GPU energy, transcribed from the paired run report (raw summary not archived) |
 | Earlier Terminal-Bench runs (appendix) | `terminal_bench/earlier_runs/2026-11-28_*/` | full summaries of the 2-trial runs; paired CIs recomputed by `make_tables.py` |

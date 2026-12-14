@@ -1,0 +1,13 @@
+{
+ "_note": "Early BF16 32x64K scheduling builds (scheduling design-space table, top half). The raw Nsight traces of these builds were not archived; values are transcribed from the engineering log of those runs. The 264-CTA row and the per-build overlap values are not in any archived file.",
+ "shape": "32x64K",
+ "precision": "BF16 weights",
+ "cycle_ms": {
+  "shift1_overlap": 12.089,
+  "shift4_sliced_132_ctas": 15.117,
+  "shift4_ar7_no_green_ctx": 12.416,
+  "green_ctx_ar32_scorer400": 11.643,
+  "green_ctx_ar48_scorer336": 11.403,
+  "green_ctx_ar64_scorer272": 11.723
+ }
+}

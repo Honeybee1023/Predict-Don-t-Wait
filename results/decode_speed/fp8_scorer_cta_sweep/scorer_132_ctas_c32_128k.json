@@ -1,0 +1,306 @@
+{
+ "arm_name": "FP8_P7_QfusV2_GDNcuda_cta132_c32_128k",
+ "conc": 32,
+ "ctx_len": 131072,
+ "extra_env": {
+  "QWEN38_SPARSE_BS_CAP": "64",
+  "SGLANG_FASTPATH_FAST_GDN_FOLD": "0",
+  "SGLANG_FASTPATH_PRUNE_DRAFT_EXTEND_LM_HEAD": "1",
+  "SGLANG_FASTPATH_SHARD_GREEDY_VERIFY": "1",
+  "SGLANG_FASTPATH_SHARD_MTP_FC": "1",
+  "SGLANG_FASTPATH_SHARD_MTP_LOGITS": "1",
+  "SGLANG_FASTPATH_SHARD_VERIFY_TOPK": "1",
+  "SGLANG_FASTPATH_SHARD_VERIFY_TOPP": "0",
+  "SGLANG_FASTPATH_ZEROCOPY_GDN_VERIFY": "1",
+  "SGLANG_GDN_DEFERRED_COMMIT": "1",
+  "SGLANG_GDN_SHORT_EXTEND": "1",
+  "SGLANG_GDN_SHORT_EXTEND_V3": "1",
+  "SGLANG_GDN_TRACK_LAYERS_PER_CTA": "1",
+  "SGLANG_GDN_VERIFY_BV": "16",
+  "SGLANG_GDN_VERIFY_WARPS": "1",
+  "SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK": "0",
+  "SGLANG_QWEN38_FASTPATH": "1",
+  "SGLANG_QWEN38_SPARSE_CKPT": "l4_d128_polished_45M_64k.pt",
+  "SGLANG_QWEN38_SPARSE_K": "1024",
+  "SGLANG_SPARSE_IDX_QONLY": "1",
+  "SGLANG_SPARSE_IDX_WALL_ALIGN": "16",
+  "SGLANG_SPARSE_IK_FP8": "1",
+  "SGLANG_SPARSE_INTRA_OVERLAP": "1",
+  "SGLANG_SPARSE_MTP_EXTEND_SHARE": "1",
+  "SGLANG_SPARSE_MTP_SHARE_LAST_PAIR": "1",
+  "SGLANG_SPARSE_OVERLAP_K_SCATTER": "0",
+  "SGLANG_SPARSE_PREDICTIVE_SHIFT": "4.0",
+  "SGLANG_SPARSE_PREFILL_K_OVERLAP": "0",
+  "SGLANG_SPARSE_PREFILL_P32": "0",
+  "SGLANG_SPARSE_PRE_WAIT_K_SCATTER": "1",
+  "SGLANG_SPARSE_W6_FP8_TC": "1",
+  "SGLANG_SPARSE_W6_PERSISTENT": "1",
+  "SGLANG_SPARSE_W6_TARGET_CTAS": "528",
+  "SGLANG_SPARSE_SYNC_ONLY_SLICE": "1",
+  "SGLANG_SPARSE_SYNC_MODE": "ar7",
+  "SGLANG_SPARSE_IDX_STREAM_PRIORITY": "0",
+  "SGLANG_SPARSE_SYNC_GREEN_AR_SMS": "0",
+  "SGLANG_SPARSE_SYNC_SLICE_CTAS": "132",
+  "SGLANG_GDN_VERIFY_CUDA": "1",
+  "SGLANG_FASTPATH_FP8_QUANT_FUSION": "1",
+  "SGLANG_FASTPATH_FP8_NORM_FUSION": "1",
+  "SGLANG_FASTPATH_FP8_NORM_MAX_M": "512",
+  "SGLANG_FASTPATH_FP8_BF16_ROUND": "1"
+ },
+ "drive": {
+  "conc": 32,
+  "ctx_len": 131072,
+  "cache_hit_pct": 100.0,
+  "lockstep_tok_s": 896.6,
+  "clean_post_profile_tok_s": 7086.8,
+  "itl_p50_ms": 3.499,
+  "itl_p90_ms": 7.04,
+  "prof_wall_ms": 11127.8,
+  "start_resp": "Start profiling.\n",
+  "stop_resp": "Stop profiling. This will take some time.\n",
+  "sgl_steady_rows": 11,
+  "sgl_total_rows": 15,
+  "sgl_pure_tps_p50": 7083.1,
+  "sgl_pure_tps_mean": 5317.5,
+  "accept_len_p50": 3.13,
+  "kv_u_max": 0.81,
+  "mamba_u_max": 0.24
+ },
+ "nsys_contention": {
+  "sqlite": "nsys_FP8_P7_QfusV2_GDNcuda_cta132_c32_128k.sqlite",
+  "device_id": 0,
+  "anchor_used": "_fused_chain_greedy_verify",
+  "steady_steps": 38,
+  "wall_ms": 13.8646,
+  "gpu_union_ms": 13.6499,
+  "kernel_sum_ms": 24.3047,
+  "temporal_overlap_us": 10637.17,
+  "gpu_busy_pct": 98.45,
+  "indexer_topk_us": 10417.31,
+  "categories_us_per_step": {
+   "gemm": 7344.16,
+   "allreduce": 2124.49,
+   "gdn": 2536.93,
+   "gdn_fold": 0.0,
+   "indexer": 9804.37,
+   "topk_map": 612.94,
+   "sparse_gqa": 434.58,
+   "dense_fa3_kv": 32.62,
+   "norm_spec": 1132.21,
+   "fp8_quant": 0.0,
+   "other": 281.2
+  },
+  "top_kernels": [
+   {
+    "name": "_w7_inkling_score_balanced_fp8_kernel",
+    "category": "indexer",
+    "calls_per_step": 109.0,
+    "avg_us": 89.14,
+    "us_per_step": 9716.71
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)144, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)32, (unsigned int)7, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 64.0,
+    "avg_us": 40.56,
+    "us_per_step": 2596.03
+   },
+   {
+    "name": "void gdn_verify_v4_cuda_kernel<(int)8, (int)4, (int)4, (bool)0, (bool)1, (bool)0, (int)3>(const void *, int, const void *, int, const void *, int, float, float, const __nv_bfloat16 *, const __nv_bfloat16 *, const __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, float *, const void *, int, long, const void *, int, float, long, long, long, long, long, long, long, long, __nv_bfloat16 *, __nv_bfloat16 *, float *, float *, long, long, long, long, __nv_bfloat16 *, __nv_bfloat16 *, float *, float *, const int *, const int *, int, int, int)",
+    "category": "gdn",
+    "calls_per_step": 48.0,
+    "avg_us": 47.03,
+    "us_per_step": 2257.55
+   },
+   {
+    "name": "void <unnamed>::all_reduce_kernel<<unnamed>::AllReducePullImpl<__nv_bfloat16, (unsigned int)4, (<unnamed>::PullMode)0, (bool)1>, (unsigned int)4, (int)2>(<unnamed>::AllReduceParams<T2>)",
+    "category": "allreduce",
+    "calls_per_step": 129.0,
+    "avg_us": 15.56,
+    "us_per_step": 2007.85
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)80, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)32, (unsigned int)11, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 128.0,
+    "avg_us": 15.65,
+    "us_per_step": 2002.86
+   },
+   {
+    "name": "void deep_gemm::sm90_fp8_gemm_1d2d_impl<(cute::UMMA::Major)0, (unsigned int)0, (unsigned int)0, (unsigned int)0, (unsigned int)1, (unsigned int)64, (unsigned int)64, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)128, (unsigned int)13, (unsigned int)128, (unsigned int)128, (unsigned int)1, (bool)0, (unsigned int)132, (deep_gemm::GemmType)0, cutlass::bfloat16_t, deep_gemm::epilogue::transform::EpilogueIdentity>(float *, int *, unsigned int, unsigned int, unsigned int, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st, CUtensorMap_st)",
+    "category": "gemm",
+    "calls_per_step": 64.0,
+    "avg_us": 18.42,
+    "us_per_step": 1179.12
+   },
+   {
+    "name": "void fast_sr3_cluster_topk_kernel<(int)2, (int)1024, (bool)1>(const void *, const float *, const long long *, int *, long long *, int, int, int, int, int, int, int, int)",
+    "category": "topk_map",
+    "calls_per_step": 16.0,
+    "avg_us": 34.77,
+    "us_per_step": 556.37
+   },
+   {
+    "name": "nvjet_sm90_tst_512x32_64x3_2x1_v_bz_TNT",
+    "category": "gemm",
+    "calls_per_step": 3.0,
+    "avg_us": 159.4,
+    "us_per_step": 478.19
+   },
+   {
+    "name": "_sgl_sparse_gqa_d256_splitk_kernel",
+    "category": "sparse_gqa",
+    "calls_per_step": 19.0,
+    "avg_us": 17.23,
+    "us_per_step": 327.4
+   },
+   {
+    "name": "void fused_gemma_add_rmsnorm_group128_fp8_kernel<(bool)1, (bool)0, (bool)1, (bool)1>(const __nv_bfloat16 *, __nv_bfloat16 *, const __nv_bfloat16 *, __nv_fp8_e4m3 *, float *, __nv_bfloat16 *, int, int, int, float)",
+    "category": "norm_spec",
+    "calls_per_step": 64.0,
+    "avg_us": 4.67,
+    "us_per_step": 299.11
+   },
+   {
+    "name": "nvjet_sm90_tst_8x64_64x16_4x2_h_bz_splitK_TNN",
+    "category": "gemm",
+    "calls_per_step": 48.0,
+    "avg_us": 5.45,
+    "us_per_step": 261.51
+   },
+   {
+    "name": "void fused_gemma_add_rmsnorm_group128_fp8_kernel<(bool)1, (bool)1, (bool)1, (bool)1>(const __nv_bfloat16 *, __nv_bfloat16 *, const __nv_bfloat16 *, __nv_fp8_e4m3 *, float *, __nv_bfloat16 *, int, int, int, float)",
+    "category": "norm_spec",
+    "calls_per_step": 63.0,
+    "avg_us": 3.92,
+    "us_per_step": 246.79
+   },
+   {
+    "name": "void conv1d_verify_w4_silu_cuda_kernel<(int)4, (bool)1, (bool)0, (bool)0, (bool)0>(const __nv_bfloat16 *, const void *, const void *, const __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, const void *, int, __nv_bfloat16 *, long, long, long, long, long, long, long, long, long, long, long, long, int)",
+    "category": "gdn",
+    "calls_per_step": 48.0,
+    "avg_us": 4.68,
+    "us_per_step": 224.69
+   },
+   {
+    "name": "_fused_silu_mul_group128_fp8_kernel",
+    "category": "norm_spec",
+    "calls_per_step": 64.0,
+    "avg_us": 3.03,
+    "us_per_step": 193.87
+   },
+   {
+    "name": "void cublasLt::splitKreduce_kernel<(int)32, (int)16, int, float, __nv_bfloat16, float, __nv_bfloat16, (bool)0, float, __nv_bfloat16, __nv_bfloat16, (bool)1, (bool)0, (bool)0, (bool)0>(cublasLt::cublasSplitKParams<T6>, const T4 *, const T10 *, T9 *, T5 *, const T6 *, const T6 *, const T11 *, const T4 *, T11 *, void *, long, T6 *, int *, T6 *, T6 *, const T6 *, const T6 *, const T6 *, const T6 *, const T6 *)",
+    "category": "gemm",
+    "calls_per_step": 84.0,
+    "avg_us": 2.21,
+    "us_per_step": 185.9
+   },
+   {
+    "name": "nvjet_sm90_tst_256x128_64x4_2x1_v_bz_coopA_TNT",
+    "category": "gemm",
+    "calls_per_step": 1.0,
+    "avg_us": 169.47,
+    "us_per_step": 169.47
+   },
+   {
+    "name": "nvjet_sm90_tst_16x64_64x16_4x2_h_bz_splitK_TNN",
+    "category": "gemm",
+    "calls_per_step": 16.0,
+    "avg_us": 8.66,
+    "us_per_step": 138.6
+   },
+   {
+    "name": "_fused_rms_norm_gated_group128_fp8_kernel",
+    "category": "norm_spec",
+    "calls_per_step": 48.0,
+    "avg_us": 2.77,
+    "us_per_step": 133.16
+   },
+   {
+    "name": "_sgl_sparse_gqa_merge_kernel",
+    "category": "sparse_gqa",
+    "calls_per_step": 19.0,
+    "avg_us": 5.66,
+    "us_per_step": 107.62
+   },
+   {
+    "name": "nvjet_sm90_tst_64x32_64x16_2x4_h_bz_splitK_TNT",
+    "category": "gemm",
+    "calls_per_step": 16.0,
+    "avg_us": 6.05,
+    "us_per_step": 96.78
+   },
+   {
+    "name": "kernel_cutlass_kernel_flashinfernormkernelsrmsnormRMSNormKernel_object_at__tensorptrbf16gmemalign128oi64512051201_tensorptrbf16gmemalign16o51201_tensorptrbf16gmemalign128oi64512051201___T_0",
+    "category": "norm_spec",
+    "calls_per_step": 19.0,
+    "avg_us": 4.44,
+    "us_per_step": 84.34
+   },
+   {
+    "name": "nvjet_sm90_tst_64x32_64x16_4x1_v_bz_TNT",
+    "category": "gemm",
+    "calls_per_step": 6.0,
+    "avg_us": 10.55,
+    "us_per_step": 63.28
+   },
+   {
+    "name": "void <unnamed>::all_reduce_kernel<<unnamed>::AllReducePullImpl<__nv_bfloat16, (unsigned int)4, (<unnamed>::PullMode)2, (bool)1>, (unsigned int)4, (int)2>(<unnamed>::AllReduceParams<T2>)",
+    "category": "allreduce",
+    "calls_per_step": 4.0,
+    "avg_us": 14.1,
+    "us_per_step": 56.42
+   },
+   {
+    "name": "_fused_qk_rmsnorm_rope_gate_kernel",
+    "category": "norm_spec",
+    "calls_per_step": 19.0,
+    "avg_us": 2.96,
+    "us_per_step": 56.33
+   },
+   {
+    "name": "nvjet_sm90_tst_192x32_64x7_4x1_v_bz_splitK_TNT",
+    "category": "gemm",
+    "calls_per_step": 2.0,
+    "avg_us": 28.03,
+    "us_per_step": 56.07
+   },
+   {
+    "name": "_map_sgl_pos_to_packed_slot_pos_kernel",
+    "category": "topk_map",
+    "calls_per_step": 16.0,
+    "avg_us": 3.48,
+    "us_per_step": 55.74
+   },
+   {
+    "name": "_sgl_indexer_norm_split_scatter_kernel",
+    "category": "indexer",
+    "calls_per_step": 16.0,
+    "avg_us": 3.3,
+    "us_per_step": 52.78
+   },
+   {
+    "name": "void <unnamed>::all_reduce_kernel<<unnamed>::AllReducePushImpl<__nv_bfloat16, (unsigned int)4, (bool)1>, (unsigned int)4, (int)1>(<unnamed>::AllReduceParams<T2>)",
+    "category": "allreduce",
+    "calls_per_step": 8.0,
+    "avg_us": 6.18,
+    "us_per_step": 49.4
+   },
+   {
+    "name": "_fused_metadata_kernel_ps1_no_swa",
+    "category": "other",
+    "calls_per_step": 2.0,
+    "avg_us": 24.41,
+    "us_per_step": 48.81
+   },
+   {
+    "name": "_gdn_deferred_fold_all_layers_kernel",
+    "category": "gdn",
+    "calls_per_step": 1.0,
+    "avg_us": 46.8,
+    "us_per_step": 46.8
+   }
+  ]
+ }
+}

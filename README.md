@@ -36,7 +36,7 @@ This reads the raw result files in [`results/`](results/), recomputes every numb
 each number against the report:
 
 ```
-## Check against the report: 382/382 numbers match
+## Check against the report: 392/392 numbers match
 ```
 
 ## Reproducing the experiments

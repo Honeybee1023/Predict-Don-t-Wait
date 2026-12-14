@@ -185,6 +185,27 @@ def sched_quiet() -> None:
           ["Shape", "Recent-k proxy", "Serial", "Overlap", "Saved vs serial (share hidden) / residual vs proxy"], rows)
 
 
+def sched_history() -> None:
+    early = load("decode_speed/early_bf16_scheduling_reported.json")["cycle_ms"]
+    for name, key, r in [("shift-1 overlap", "shift1_overlap", 12.09), ("shift-4 sliced, 132 CTAs", "shift4_sliced_132_ctas", 15.12),
+                         ("Green Contexts 48 AR SMs / 336 CTAs", "green_ctx_ar48_scorer336", 11.40),
+                         ("Green Contexts 32 AR SMs", "green_ctx_ar32_scorer400", 11.64),
+                         ("Green Contexts 64 AR SMs", "green_ctx_ar64_scorer272", 11.72)]:
+        check(f"Scheduling history BF16 32x64K {name}", early[key], r)
+    # The report divides the two-decimal cycle times (15.12 / 12.09).
+    check("Scheduling history 132 CTAs slowdown (%)",
+          100 * (round(early["shift4_sliced_132_ctas"], 2) / round(early["shift1_overlap"], 2) - 1), 25.1)
+    sweep = {c: load(f"decode_speed/fp8_scorer_cta_sweep/scorer_{c}_ctas_c32_128k.json")["nsys_contention"] for c in (132, 336)}
+    for c, (r_wall, r_sc) in ((132, (13.86, 9.80)), (336, (11.90, 5.39))):
+        check(f"FP8 D128 CTA sweep {c} CTAs cycle", sweep[c]["wall_ms"], r_wall)
+        check(f"FP8 D128 CTA sweep {c} CTAs scorer", sweep[c]["categories_us_per_step"]["indexer"] / 1000, r_sc)
+    rows = [["Shift-1 overlap (BF16, 32x64K)", f2(early["shift1_overlap"]), "transcribed"],
+            ["Shift-4 sliced, 132 CTAs (BF16, 32x64K)", f2(early["shift4_sliced_132_ctas"]), "transcribed"],
+            ["Green Contexts, 48 AR SMs / 336 CTAs (BF16, 32x64K)", f2(early["green_ctx_ar48_scorer336"]), "transcribed"],
+            ["FP8 D128, 132 -> 336 scorer CTAs (32x128K)", f"{sweep[132]['wall_ms']:.2f} -> {sweep[336]['wall_ms']:.2f}", "raw traces"]]
+    table("Scheduling design space (a): progression across historical builds (cycle ms)", ["Strategy", "Cycle (ms)", "Source"], rows)
+
+
 # --------------------------------------------------------------------------------------------------------------
 # Terminal-Bench 2.1, 89 tasks x 5 trials per arm (and Figure 1b)
 # --------------------------------------------------------------------------------------------------------------
@@ -692,6 +713,7 @@ def main() -> int:
     emit("# Tables and figures recomputed from results/")
     dec = decode_numbers()
     anatomy(dec)
+    sched_history()
     sched_quiet()
     decode_latency(dec)
     trace_detail(dec)
