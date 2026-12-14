@@ -36,7 +36,7 @@ This reads the raw result files in [`results/`](results/), recomputes every numb
 each number against the report:
 
 ```
-## Check against the report: 174/174 numbers match
+## Check against the report: 382/382 numbers match
 ```
 
 ## Reproducing the experiments
@@ -46,15 +46,15 @@ checkpoints under `/tmp/pdw` (symlink it to a fast local disk).
 
 | Stage | Command | Hardware | Produces |
 |---|---|---|---|
-| Tables and figures | `./reproduce.sh` | CPU | all tables, Figures 1 and 3, check against the report |
+| Tables and figures | `./reproduce.sh` | CPU | all tables, Figures 1 and 4, check against the report |
 | Unit tests | `./reproduce.sh test` | CPU | tests of the serving patches, kernels' host code, launchers, trainer |
 | Environments and model | `./reproduce.sh setup` | GPU node | SGLang and training venvs, Qwen3.8-27B, block-128 FP8 copy |
 | Training data | `./reproduce.sh data` | CPU + network | ~190M-token corpus (Longmino, SWE-smith, OpenThoughts3) and held-out SWE-smith evaluation packs |
 | Indexer training | `./reproduce.sh train` | 8 GPUs | the deployed indexer checkpoint (D=128, R=2, 4-layer lookahead) |
-| Indexer ablations | `./reproduce.sh ablations` | 8 GPUs | Table 4, quantization audit, Figure 3 (Suites A, D, E, F, G) |
+| Indexer ablations | `./reproduce.sh ablations` | 8 GPUs | controlled ablations, quantization audit, Figure 4 (Suites A, D, E, F, G) |
 | Scorer microbenchmark | `./reproduce.sh scorer` | 1 H200 | INT4 vs FP8 scoring time per layer (97.4 vs 417.2 us) |
-| Decode speed | `./reproduce.sh decode` | 4 H200 | Table 2, dense vs ours at 32x64K, 64x64K, 32x128K |
-| Terminal-Bench 2.1 | `./reproduce.sh tbench` | 8 H200 | Table 3 and Figure 1b, 5 trials per arm |
+| Decode speed | `./reproduce.sh decode` | 4 H200 | decode-cycle latency and Nsight breakdowns, dense vs ours at 32x64K, 64x64K, 32x128K |
+| Terminal-Bench 2.1 | `./reproduce.sh tbench` | 8 H200 | Terminal-Bench table and Figure 1b, 5 trials per arm |
 
 **Software.** Serving: Python 3.12, CUDA 13.0, stock SGLang 0.5.17 ([`envs/requirements-serving.txt`](envs/requirements-serving.txt)).
 We do not fork SGLang: our decode path is installed into it at import time through a generated
@@ -67,6 +67,18 @@ to block-128 FP8 ([`scripts/quantize_qwen38_block_fp8.py`](scripts/quantize_qwen
 stages expect the trained indexer at `/tmp/pdw/checkpoints/l4_d128_polished_45M_64k.pt`; `./reproduce.sh train`
 produces it.
 
+**One replica with our method.** `scripts/run_slot1_sglang_tb21_x2.py` starts a single TP=4 SGLang replica with
+the sparse decode path (4 H200) and runs Terminal-Bench 2.1 against it (2 trials per task by default):
+
+```bash
+$PDW_SGLANG_PY -u scripts/run_slot1_sglang_tb21_x2.py --slot 1 --arm-name sparse_d128_s4 --preset v2_clean_tb21 \
+  --model-path /tmp/pdw/models/qwen3.8-27b-fp8-block128 \
+  --sparse-ckpt /tmp/pdw/checkpoints/l4_d128_polished_45M_64k.pt --sparse-arch d128_s4 \
+  --sparse-k 3072 --sparse-sink 4 --sparse-local 124 --sparse-dense-above-len 0 --page-size 64
+```
+
+The full set of serving settings for both arms is in [`docs/BEST_RECIPE.md`](docs/BEST_RECIPE.md).
+
 ## Where each part of the method lives
 
 | Component | Code |
@@ -77,6 +89,7 @@ produces it.
 | SGLang integration: indexer load, query from h<sub>L-4</sub>, sparse decode path | [`sparseattn/decode/sglang_qwen38_sparse.py`](sparseattn/decode/sglang_qwen38_sparse.py) (`install_sglang_qwen38_sparse_patch`) |
 | Overlap schedule: which all-reduce launches which step (prep, 6 score slices, top-k) | `_build_sync_schedule_for_layer`, `run_w7_score_slice`, `run_sr3_topk_and_map` in the same file |
 | Hadamard-INT4 keys: fused rotate + quantize + scatter on write, INT4 scorer | [`sparseattn/decode/hopper_d128_int4_cuda.py`](sparseattn/decode/hopper_d128_int4_cuda.py) (`fwht128_quant_k_int4_scatter`, `fwht128_transform_q`, `launch_d128_r2_int4_p64_score`) |
+| Same decode path on stock SGLang 1.0.0 (staged layer-boundary API, `sgl_fa3`), no monkey patching | `sglang_qwen38_sparse.py` detects the 1.0.0 API; tested by [`tests/test_sglang10_sparse_compat.py`](tests/test_sglang10_sparse_compat.py) |
 | Top-k over the scored positions (Hopper thread-block clusters) | [`sparseattn/decode/fast_selector.py`](sparseattn/decode/fast_selector.py), [`fast_paged_topk.cu`](sparseattn/decode/fast_paged_topk.cu) |
 | Sparse attention over the selected positions (FlashAttention-3, gathered indices) | [`sparseattn/decode/_native_fa3_gqa.py`](sparseattn/decode/_native_fa3_gqa.py) |
 | Serving optimizations shared by the dense and sparse arms (FP8 norm fusion, GDN verify, FP8 MTP draft, scheduler fixes) | [`sparseattn/decode/sglang_qwen38_fastpath.py`](sparseattn/decode/sglang_qwen38_fastpath.py), [`sglang_scheduler_patches.py`](sparseattn/decode/sglang_scheduler_patches.py), `gdn_*`, `fp8_*`, `mtp_*` |
@@ -87,7 +100,7 @@ produces it.
 
 ```
 reproduce.sh            one entry point for every experiment
-reproduce/              make_tables.py (tables, figures, check vs report), run_decode_bench.py (Table 2)
+reproduce/              make_tables.py (tables, figures, check vs report), run_decode_bench.py (decode benchmark)
 sparseattn/decode/      SGLang integration and Hopper kernels (the method at serving time)
 sparseattn/research/    indexer model, training objectives, Muon, corpus builder
 sparseattn/dsa/         frozen-backbone helpers used by training
@@ -102,18 +115,21 @@ docs/                   figures and the SGLang 1.0.0 patches
 
 ## Notes on the result files
 
-[`results/README.md`](results/README.md) maps every table and figure to its files. Three things are worth
+[`results/README.md`](results/README.md) maps every table and figure to its files. Four things are worth
 knowing:
 
 - **Terminal-Bench, sparse arm.** The full per-task summary was archived for the dense arm only. The sparse
   arm's numbers, and the node-level energy readings of both arms, are transcribed from the run report into
   [`results/terminal_bench/final_5x/sparse_d128_s4_reported.json`](results/terminal_bench/final_5x/sparse_d128_s4_reported.json),
   and `make_tables.py` says so when it uses them.
+- **Decode benchmark `k`.** The archived sparse decode runs set `SGLANG_SPARSE_K=3072`, which the runtime does
+  not read, so they ran at its default k=4,096 (the report says so). `run_decode_bench.py` reproduces that by
+  default; add `--sparse-k 3072` to match the Terminal-Bench setting.
 - **Decode-benchmark prompts.** The paper's decode benchmark fed 64 captured Terminal-Bench agent sessions as
   context. They are not public, so `run_decode_bench.py` falls back to public SWE-smith agent trajectories
   (set `PDW_DECODE_CORPUS` to use your own). Step time depends mainly on batch size and context length, but
   speculative-decoding acceptance, and so tokens/s, varies somewhat with the text.
-- **Indexer training commands.** The ablation suites (Table 4) are fully specified in code and run as is. The
+- **Indexer training commands.** The ablation suites are fully specified in code and run as is. The
   launch commands of the deployed checkpoint's four training stages were not saved; `./reproduce.sh train`
   re-creates them from the recorded architecture, stage lengths and learning-rate schedule.
 

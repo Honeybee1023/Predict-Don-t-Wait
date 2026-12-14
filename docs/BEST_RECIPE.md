@@ -38,7 +38,7 @@ ones in the code (`scripts/_tb21_common.py`, `ARM_SPECS` in `scripts/run_e2e_x5_
 ## Dense arm (`sglang_fp8_v2_dense`)
 
 Same stack without the indexer; full attention over the whole cache (FlashInfer decode backend in the
-Terminal-Bench runs, FlashAttention-3 in the decode benchmark), `--mem-frac 0.80`, up to 36 running requests per
+Terminal-Bench runs, FlashAttention-3 in the decode benchmark), `--mem-frac 0.80`, Mamba state ratio 0.30, up to 36 running requests per
 replica.
 
 ## Settings that broke runs

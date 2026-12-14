@@ -267,6 +267,40 @@ def test_prepare_lpt_batched_tasks_applies_profiles_and_preserves_file_precedenc
     assert source_file == "frozen_static:custom_test"
     assert [Path(sp["path"]).name for sp in specs_file] == reversed_order
 
+    # 5) Explicit selected_names (--task-names subset) still honors existing frozen_order_file
+    #    and built-in lpt_profile, while never auto-creating a nonexistent frozen_order_file.
+    subset = list(common.TB21_LPT_ORDER_V2_FP8_P90[:10])
+    specs_sub_file, source_sub_file = driver.prepare_lpt_batched_tasks(
+        src_tasks_dir=src_dir,
+        dst_tasks_dir=tmp_path / "dst_sub_file",
+        selected_names=subset,
+        frozen_order_file=custom_file,
+        lpt_profile="v2_fp8_p90",
+    )
+    assert source_sub_file == "frozen_static:custom_test"
+    assert [Path(sp["path"]).name for sp in specs_sub_file] == list(reversed(subset))
+
+    specs_sub_prof, source_sub_prof = driver.prepare_lpt_batched_tasks(
+        src_tasks_dir=src_dir,
+        dst_tasks_dir=tmp_path / "dst_sub_prof",
+        selected_names=list(reversed(subset)),
+        lpt_profile="v2_fp8_p90",
+    )
+    assert source_sub_prof == "frozen_static:v2_fp8_p90"
+    assert [Path(sp["path"]).name for sp in specs_sub_prof] == subset
+
+    missing_file = tmp_path / "should_not_create.json"
+    specs_sub_missing, source_sub_missing = driver.prepare_lpt_batched_tasks(
+        src_tasks_dir=src_dir,
+        dst_tasks_dir=tmp_path / "dst_sub_missing",
+        selected_names=subset,
+        frozen_order_file=missing_file,
+        lpt_profile=None,
+    )
+    assert not missing_file.exists()
+    assert source_sub_missing == "empirical_LPT_grouped_repeats"
+    assert len(specs_sub_missing) == len(subset)
+
 
 def test_offline_lpt_simulation_v2_fp8_p90_beats_v1_at_c48_and_c96():
     # Deterministic FP8 p90 durations (capped at 5400s = 4500s agent + 900s verifier cap)

@@ -377,37 +377,36 @@ def prepare_lpt_batched_tasks(
                 flush=True,
             )
 
-    if allow is None and frozen_order_file is not None:
-        if frozen_order_file.exists():
-            fdata = json.loads(frozen_order_file.read_text(encoding="utf-8"))
-            ftasks = list(fdata.get("tasks") or fdata.get("order") or [])
-            fver = str(fdata.get("version") or "v1")
-            rank_map = {t: idx for idx, t in enumerate(ftasks)}
-            entries.sort(key=lambda x: (rank_map.get(x[2], 100000), -x[0], x[2]))
-            order_source = f"frozen_static:{fver}"
-            print(
-                f"[tb21_x5] Loaded frozen static task order ({len(ftasks)} tasks, version={fver}) from {frozen_order_file}; "
-                f"top-10={[x[2] for x in entries[:10]]}",
-                flush=True,
-            )
-            scores_meta = fdata.get("scores_sec") if isinstance(fdata.get("scores_sec"), dict) else {}
-            _warn_static_order(fver, str(frozen_order_file), scores_meta)
-        else:
-            atomic_json(
-                frozen_order_file,
-                {
-                    "version": "v1_initial_lpt",
-                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "tasks": [x[2] for x in entries],
-                },
-            )
-            order_source = "frozen_static:v1_initial_lpt"
-            print(
-                f"[tb21_x5] Saved initial frozen static task order ({len(entries)} tasks) to {frozen_order_file}; "
-                f"top-10={[x[2] for x in entries[:10]]}",
-                flush=True,
-            )
-    elif allow is None and lpt_profile is not None:
+    if frozen_order_file is not None and frozen_order_file.exists():
+        fdata = json.loads(frozen_order_file.read_text(encoding="utf-8"))
+        ftasks = list(fdata.get("tasks") or fdata.get("order") or [])
+        fver = str(fdata.get("version") or "v1")
+        rank_map = {t: idx for idx, t in enumerate(ftasks)}
+        entries.sort(key=lambda x: (rank_map.get(x[2], 100000), -x[0], x[2]))
+        order_source = f"frozen_static:{fver}"
+        print(
+            f"[tb21_x5] Loaded frozen static task order ({len(ftasks)} tasks, version={fver}) from {frozen_order_file}; "
+            f"top-10={[x[2] for x in entries[:10]]}",
+            flush=True,
+        )
+        scores_meta = fdata.get("scores_sec") if isinstance(fdata.get("scores_sec"), dict) else {}
+        _warn_static_order(fver, str(frozen_order_file), scores_meta)
+    elif allow is None and frozen_order_file is not None:
+        atomic_json(
+            frozen_order_file,
+            {
+                "version": "v1_initial_lpt",
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "tasks": [x[2] for x in entries],
+            },
+        )
+        order_source = "frozen_static:v1_initial_lpt"
+        print(
+            f"[tb21_x5] Saved initial frozen static task order ({len(entries)} tasks) to {frozen_order_file}; "
+            f"top-10={[x[2] for x in entries[:10]]}",
+            flush=True,
+        )
+    elif lpt_profile is not None:
         eff_profile = resolve_task_order_profile(lpt_profile)
         if eff_profile is not None:
             ptasks = get_tb21_lpt_profile(eff_profile)

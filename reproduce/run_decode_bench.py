@@ -1,7 +1,11 @@
-"""Table 2: decode step time and throughput, dense FP8 vs ours, on one 4xH200 replica (TP=4).
+"""Decode-cycle latency table: dense FP8 vs ours on one 4xH200 replica (TP=4), three batch x context points.
 
 Runs scripts/bench_p3_overlap_nsys.py once per arm and shape with exactly the environment recorded in the
-paper's receipts (results/decode_speed/*.json, field "extra_env"), then prints the Table 2 comparison.
+paper's receipts (results/decode_speed/*.json, field "extra_env"), then prints the decode-cycle comparison.
+
+The archived sparse runs set SGLANG_SPARSE_K=3072, which the runtime does not read; it falls back to its default
+k=4096 (see the report's evaluation protocol). Rerunning with the recorded environment therefore reproduces the
+archived k=4096 runs. Pass --sparse-k 3072 to run at the k used in the Terminal-Bench evaluation instead.
 
     python reproduce/run_decode_bench.py --model /tmp/pdw/models/qwen3.8-27b-fp8-block128 \
         --ckpt /tmp/pdw/checkpoints/l4_d128_polished_45M_64k.pt --gpus 0,1,2,3
@@ -29,6 +33,8 @@ def main() -> int:
     ap.add_argument("--gpus", default="0,1,2,3")
     ap.add_argument("--out-dir", type=Path, default=ROOT / "outputs" / "decode_speed")
     ap.add_argument("--arms", default="dense,sparse", help="comma-separated subset of dense,sparse")
+    ap.add_argument("--sparse-k", type=int, default=None,
+                    help="set SGLANG_QWEN38_SPARSE_K explicitly (default: recorded environment, i.e. k=4096)")
     ap.add_argument("--shapes", default=",".join(s for s, _, _ in SHAPES), help="subset of " + ",".join(s for s, _, _ in SHAPES))
     args = ap.parse_args()
 
@@ -50,6 +56,8 @@ def main() -> int:
                    "--model-path", args.model, "--out-dir", str(args.out_dir)]
             if arm == "sparse":
                 cmd += ["--sparse-ckpt", args.ckpt]
+                if args.sparse_k is not None:
+                    env["SGLANG_QWEN38_SPARSE_K"] = str(args.sparse_k)
             for k, v in sorted(env.items()):
                 cmd += ["--env", f"{k}={v}"]
             print("[run]", arm, shape, flush=True)

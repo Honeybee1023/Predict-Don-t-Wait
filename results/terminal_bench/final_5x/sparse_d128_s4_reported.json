@@ -23,10 +23,20 @@
  "calls_gt_128k": 5707,
  "mean_call_latency_s": 16.67,
  "per_task_mean_duration_mean_s": 1287.3,
- "solved_by_wall_clock_min": {"30": 26.29, "45": 37.53, "60": 53.26, "75": 67.42, "90": 71.01, "120": 72.13},
+ "solved_by_wall_clock_min": {
+  "30": 26.29,
+  "45": 37.53,
+  "60": 53.26,
+  "75": 67.42,
+  "90": 71.01,
+  "120": 72.13
+ },
  "paired_vs_dense": {
   "avg_at_5_diff_pp": 1.35,
-  "ci95_pp": [-2.47, 5.17],
+  "ci95_pp": [
+   -2.47,
+   5.17
+  ],
   "ci_method": "task-level paired bootstrap, 5000 resamples, seed 42",
   "tasks_sparse_better": 22,
   "tasks_tied": 49,
@@ -37,7 +47,25 @@
  },
  "nvml_8gpu": {
   "_note": "Node-level NVML telemetry (gpu_engine_telemetry.py, 2 s samples); the raw series was not archived.",
-  "dense": {"energy_kwh": 8.75, "mean_hbm_util_pct": 35.8, "output_tok_per_joule": 0.888},
-  "sparse": {"energy_kwh": 7.25, "mean_hbm_util_pct": 24.2, "output_tok_per_joule": 1.274}
- }
+  "dense": {
+   "energy_kwh": 8.75,
+   "mean_hbm_util_pct": 35.8,
+   "output_tok_per_joule": 0.888,
+   "busy_weighted_minutes": 107.3,
+   "busy_weighted_output_tok_per_s": 4348
+  },
+  "sparse": {
+   "energy_kwh": 7.25,
+   "mean_hbm_util_pct": 24.2,
+   "output_tok_per_joule": 1.274,
+   "busy_weighted_minutes": 92.3,
+   "busy_weighted_output_tok_per_s": 6004
+  }
+ },
+ "solved_by_trial_duration_sec": {
+  "4500": 71.24
+ },
+ "agent_timeouts_passing_verifier": 6,
+ "uncached_prompt_tokens": 99360000,
+ "prefix_cache_hit_rate": 0.9379
 }

@@ -6,10 +6,10 @@
 #   ./reproduce.sh setup           # GPU node: environments, Qwen3.8-27B download, block-128 FP8 conversion
 #   ./reproduce.sh data            # training corpus (Longmino + SWE-smith + OpenThoughts3) and evaluation packs
 #   ./reproduce.sh train           # train the deployed indexer (8 GPUs)
-#   ./reproduce.sh ablations       # Table 4 and the quantization audit: Suites A, D, E, F, G + offline PTQ eval (8 GPUs)
+#   ./reproduce.sh ablations       # indexer ablations + quantization audit: Suites A, D, E, F, G + offline PTQ eval (8 GPUs)
 #   ./reproduce.sh scorer          # INT4 vs FP8 scorer microbenchmark (1 H200)
-#   ./reproduce.sh decode          # Table 2 decode benchmark (4 H200)
-#   ./reproduce.sh tbench          # Table 3 Terminal-Bench 2.1, 5 trials per arm (8 H200 per arm)
+#   ./reproduce.sh decode          # decode-cycle latency benchmark (4 H200)
+#   ./reproduce.sh tbench          # Terminal-Bench 2.1, 5 trials per arm (8 H200 per arm)
 #
 # GPU stages keep all large state under /tmp/pdw (models, corpus, checkpoints, caches). Point it at a fast local
 # disk with a symlink:  ln -s /path/to/nvme /tmp/pdw.   Override the GPU count with NGPU=<n>.
@@ -104,9 +104,9 @@ EOF
 stage_ablations() {
   local out=$PDW/ablations
   local run="torchrun --nproc_per_node $NGPU scripts/train_track1a_v2_balancing.py --model $MODEL_BF16 --corpus-dir $CORPUS --val-plans $VALS --dump-per-layer-eval"
-  $run --suite poster_clean_r_shift_ablation --steps 320 --out-dir "$out/suite_a_r_shift"            # Table 4a
-  $run --suite poster_clean_d_scaling_ablation --steps 640 --out-dir "$out/suite_d_scaling"         # Table 4b, Fig. 3
-  $run --suite suite_e_arch_and_recipe --steps 640 --out-dir "$out/suite_e_arch_and_recipe"         # Table 4c
+  $run --suite poster_clean_r_shift_ablation --steps 320 --out-dir "$out/suite_a_r_shift"            # lookahead x sub-heads
+  $run --suite poster_clean_d_scaling_ablation --steps 640 --out-dir "$out/suite_d_scaling"         # key width, Figure 4
+  $run --suite suite_e_arch_and_recipe --steps 640 --out-dir "$out/suite_e_arch_and_recipe"         # architecture, Hadamard vs RoPE
   $run --suite suite_f_longctx_pose_and_qat --steps 640 --out-dir "$out/suite_f_longctx_pose_and_qat"  # QAT, PoSE
   $run --suite suite_g_64k_polish --steps 40 --train-plan plan-65536 --init-from-dir "$out" \
     --out-dir "$out/suite_g_64k_polish"                                                              # 64K polish
